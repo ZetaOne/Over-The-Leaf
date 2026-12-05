@@ -194,3 +194,59 @@ kbd { background: var(--bg-3); border: 1px solid var(--border); border-radius: 4
   .workspace:not(.show-pdf) .pdf-pane { display: none; }
   .splitter { display: none; }
 }
+
+/* ---------- dashboard (Typst-inspired) ---------- */
+.dash-top { background: var(--bg); border-bottom-color: transparent; height: 56px; padding: 0 18px; }
+.cmdk-pill { display: flex; align-items: center; justify-content: space-between; gap: 18px; min-width: min(440px, 46vw); padding: 7px 10px 7px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-2); color: var(--fg-2); cursor: pointer; font-size: 13px; }
+.cmdk-pill:hover { border-color: var(--accent); color: var(--fg); }
+.cmdk-pill kbd { font-size: 11px; }
+.user-chip { display: flex; align-items: center; gap: 4px; }
+.dash-inner { max-width: 1180px; padding: 8px 28px 48px; }
+.dashboard .dash-hero { display: block; position: relative; overflow: hidden; border-radius: 22px; padding: 38px 36px 30px; margin: 10px 0 34px;
+  background:
+    radial-gradient(900px 320px at 0% 0%, color-mix(in srgb, var(--accent) 34%, transparent), transparent 70%),
+    radial-gradient(700px 300px at 100% 100%, color-mix(in srgb, #2bb3a3 30%, transparent), transparent 70%),
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 10%, var(--bg-2)), var(--bg-2));
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border)); }
+.hero-text h1 { margin: 0 0 6px; font-size: clamp(26px, 3.4vw, 40px); letter-spacing: -0.02em; font-weight: 750; }
+.hero-text p { margin: 0 0 26px; color: var(--fg-2); font-size: 16px; max-width: 640px; }
+.action-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.action-tile { display: flex; align-items: center; gap: 14px; text-align: left; padding: 16px; border-radius: 16px; cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--fg) 10%, transparent); color: var(--fg);
+  background: color-mix(in srgb, var(--bg) 72%, transparent); backdrop-filter: blur(10px); transition: transform .12s, box-shadow .12s, border-color .12s; }
+.action-tile:hover { transform: translateY(-2px); box-shadow: var(--shadow); border-color: var(--accent); }
+.action-tile b { display: block; font-size: 15px; }
+.action-tile small { color: var(--fg-2); font-size: 12px; }
+.action-icon { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; font-size: 19px;
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg)); color: var(--accent); }
+.section-head { display: flex; align-items: center; gap: 12px; margin: 6px 0 14px; }
+.section-head h2 { margin: 0; font-size: 18px; letter-spacing: -0.01em; }
+.link-btn { background: none; border: none; color: var(--accent); cursor: pointer; font-weight: 600; }
+.dash-filter { max-width: 220px; border-radius: 999px; padding: 6px 14px; }
+.tpl-strip { display: grid; grid-auto-flow: column; grid-auto-columns: 148px; gap: 14px; overflow-x: auto; padding: 4px 2px 14px; margin-bottom: 26px; scrollbar-width: thin; }
+.tpl-mini { display: flex; flex-direction: column; gap: 8px; background: none; border: none; padding: 0; cursor: pointer; color: var(--fg); text-align: left; font-size: 12.5px; }
+.tpl-mini > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tpl-mini-page { height: 192px; border-radius: 12px; overflow: hidden; background: #fff; border: 1px solid var(--border); box-shadow: 0 1px 2px rgba(0,0,0,.06); transition: transform .12s, box-shadow .12s, border-color .12s; display: grid; place-items: center; }
+.tpl-mini-page img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.tpl-mini:hover .tpl-mini-page { transform: translateY(-3px); box-shadow: var(--shadow); border-color: var(--accent); }
+.tpl-mini.more .tpl-mini-page { background: var(--bg-2); font-size: 26px; font-weight: 700; color: var(--accent); }
+.dashboard .cards { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.dashboard .card { flex-direction: row; align-items: center; gap: 14px; border-radius: 16px; padding: 14px; transition: transform .12s, box-shadow .12s, border-color .12s; }
+.dashboard .card:hover { transform: translateY(-2px); }
+.card-doc { flex: none; width: 46px; height: 58px; border-radius: 8px; background: #fff; border: 1px solid var(--border); position: relative; display: grid; place-items: end center; padding-bottom: 6px;
+  background-image: repeating-linear-gradient(to bottom, transparent 0 9px, color-mix(in srgb, var(--fg-2) 22%, transparent) 9px 10px); background-size: 70% 100%; background-position: center 8px; background-repeat: no-repeat; }
+.card-doc span { font: 700 10px/1 Georgia, serif; color: #fff; background: var(--accent); border-radius: 4px; padding: 2px 4px; }
+.card-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.card-tags { display: flex; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+.tag { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; padding: 1px 8px; border-radius: 999px; background: var(--bg-3); color: var(--fg-2); }
+.tag svg { width: 11px; height: 11px; }
+.empty-recent { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; align-items: center; padding: 34px; border: 1.5px dashed var(--border); border-radius: 16px; }
+.feature-pills { display: flex; flex-wrap: wrap; gap: 8px; margin: 40px 0 0; justify-content: center; }
+.pill { font-size: 12px; padding: 5px 12px; border-radius: 999px; background: var(--bg-2); border: 1px solid var(--border); color: var(--fg-2); cursor: default; }
+.cmdk { width: min(620px, 94vw); background: var(--bg); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 24px 60px rgba(0,0,0,.3); overflow: hidden; }
+.cmdk-input { width: 100%; border: none; border-bottom: 1px solid var(--border); padding: 16px 18px; font-size: 16px; background: transparent; outline: none; }
+.cmdk-list { max-height: 50vh; overflow: auto; padding: 6px; }
+.cmdk-item { display: flex; width: 100%; justify-content: space-between; gap: 12px; padding: 9px 12px; border: none; background: none; border-radius: 9px; cursor: pointer; text-align: left; }
+.cmdk-item small { color: var(--fg-2); }
+.cmdk-item.sel, .cmdk-item:hover { background: var(--sel); }
+.tpl-mini-page img.landscape { object-fit: contain; object-position: center; background: var(--bg-2); }

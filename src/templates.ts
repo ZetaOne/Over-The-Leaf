@@ -4,6 +4,7 @@
 // files (LPPL / CC-BY, fetched by scripts/fetch-template-assets.mjs) are copied
 // into the new project, as publisher templates on other platforms do.
 import type { Engine } from './store';
+import { LLM_TEMPLATES } from './templates-llm';
 
 export interface Template {
   category: string;
@@ -1009,6 +1010,7 @@ The cut-off frequency is $f_c = \frac{1}{2\pi RC}$.
 `,
     },
   },
+  ...LLM_TEMPLATES,
 };
 
 export const templateSlug = (name: string) =>

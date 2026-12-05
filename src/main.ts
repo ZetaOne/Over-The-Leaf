@@ -24,19 +24,25 @@ async function showDashboard() {
   await app.closeProject();
   document.title = 'Over-The-Leaf';
   const projects = await store.listProjects();
-  const q = h('input', { class: 'input', placeholder: 'Search projects…', style: 'max-width:280px' });
+  const q = h('input', { class: 'input dash-filter', placeholder: 'Filter projects…' });
   const grid = h('div', { class: 'cards' });
   let showArchived = false;
   const render = () => {
     const f = q.value.toLowerCase();
     const list = projects.filter((p) => !!p.archived === showArchived && p.name.toLowerCase().includes(f));
-    grid.replaceChildren(...(list.length ? list.map(projectCard) : [h('p', { class: 'muted' }, projects.length ? 'No matching projects.' : 'No projects yet — create one to get started.')]));
+    grid.replaceChildren(...(list.length ? list.map(projectCard) : [h('div', { class: 'empty-recent' },
+      h('b', null, projects.length ? 'No matching projects' : 'No projects yet'),
+      h('span', { class: 'muted' }, projects.length ? 'Try another filter.' : 'Start with a blank document or pick one of the templates above.'))]));
   };
   const projectCard = (p: Project) => h('div', { class: 'card', onclick: () => (location.hash = `#/project/${p.id}`) },
-    h('h3', { title: p.name }, p.name),
-    h('div', { class: 'small muted' }, `Edited ${timeAgo(p.updated)} · ${p.engine}`),
-    h('div', { class: 'small muted' }, p.github ? [githubMark(), ` ${p.github.owner}/${p.github.repo}`] : 'Local only'),
-    h('button', { class: 'icon-btn more', onclick: (e: Event) => { e.stopPropagation(); cardMenu(e.currentTarget as HTMLElement, p); } }, '⋯'));
+    h('div', { class: 'card-doc' }, h('span', null, p.engine === 'typst' ? 't' : 'TeX')),
+    h('div', { class: 'card-body' },
+      h('h3', { title: p.name }, p.name),
+      h('div', { class: 'small muted' }, `Edited ${timeAgo(p.updated)}`),
+      h('div', { class: 'card-tags' },
+        h('span', { class: 'tag' }, p.engine),
+        p.github ? h('span', { class: 'tag' }, githubMark(), ` ${p.github.repo}`) : h('span', { class: 'tag' }, 'local'))),
+    h('button', { class: 'icon-btn more', title: 'More', onclick: (e: Event) => { e.stopPropagation(); cardMenu(e.currentTarget as HTMLElement, p); } }, '⋯'));
   const cardMenu = (anchor: HTMLElement, p: Project) => menu(anchor, [
     { label: 'Open', onClick: () => (location.hash = `#/project/${p.id}`) },
     { label: 'Rename…', onClick: async () => { const n = await promptDialog('Rename', 'Name', p.name); if (n) { p.name = n; await store.saveProject(p); render(); } } },
@@ -47,34 +53,53 @@ async function showDashboard() {
   ]);
   q.oninput = render;
   const user = settings.get().githubUser;
+  const hour = new Date().getHours();
+  const greeting = `${hour < 5 ? 'Working late' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'}${user ? `, ${user}` : ''}.`;
+  const blank = async () => { const p = await store.createProject('Untitled project', { ...TEMPLATES['Blank document'].files }); location.hash = `#/project/${p.id}`; };
+  const action = (icon: string, title: string, sub: string, onclick: () => void) =>
+    h('button', { class: 'action-tile', onclick }, h('span', { class: 'action-icon' }, icon), h('span', null, h('b', null, title), h('small', null, sub)));
+  const FEATURED = ['Article', 'PLOS-style research article', 'eLife-style research article', 'IEEE conference paper', 'Nature-style article (Nature, Nature Neuroscience)', 'Thesis / dissertation', 'Beamer — Metropolis theme', 'CV — moderncv'].filter((k) => TEMPLATES[k]);
+  const featured = h('div', { class: 'tpl-strip' }, ...FEATURED.map((k) =>
+    h('button', { class: 'tpl-mini', title: `New project from “${k}”`, onclick: () => newProjectDialog('templates', k) },
+      h('div', { class: 'tpl-mini-page' }, h('img', { src: templatePreview(k), alt: '', loading: 'lazy', onerror: (e: Event) => ((e.target as HTMLElement).style.visibility = 'hidden'),
+        onload: (e: Event) => { const i = e.target as HTMLImageElement; if (i.naturalWidth > i.naturalHeight) i.classList.add('landscape'); } })),
+      h('span', null, k.replace(/ \(.*\)$/, '')))),
+    h('button', { class: 'tpl-mini more', onclick: () => newProjectDialog('templates') }, h('div', { class: 'tpl-mini-page' }, h('span', null, `${Object.keys(TEMPLATES).length}+`)), h('span', null, 'Browse all →')));
   $('#app').replaceChildren(
-    h('div', { class: 'topbar' },
+    h('div', { class: 'topbar dash-top' },
       h('span', { class: 'brand' }, leafLogo(), 'Over-The-Leaf'),
       h('span', { class: 'grow' }),
-      h('button', { class: 'icon-btn', title: 'Theme', onclick: (e: Event) => menu(e.currentTarget as HTMLElement, THEMES.map((t) => ({ label: t.name, checked: settings.get().theme === t.id, onClick: () => settings.set({ theme: t.id }) }))) }, '🎨 Theme'),
-      user ? h('button', { class: 'icon-btn', onclick: (e: Event) => menu(e.currentTarget as HTMLElement, [{ label: `Signed in as ${user}`, disabled: true, onClick: () => {} }, { label: 'Sign out of GitHub', onClick: () => { gh.signOut(); showDashboard(); } }]) }, githubMark(), ` ${user}`)
-        : h('button', { class: 'btn', onclick: () => githubLoginDialog(() => showDashboard()) }, githubMark(), ' Sign in with GitHub'),
-      h('button', { class: 'icon-btn', title: 'Settings', onclick: () => settingsDialog(null) }, '⚙')),
+      h('button', { class: 'cmdk-pill', onclick: () => commandPalette(projects) }, h('span', null, '⌕  Search projects, templates, actions…'), h('kbd', null, navigator.platform.includes('Mac') ? '⌘K' : 'Ctrl K')),
+      h('span', { class: 'grow' }),
+      h('button', { class: 'icon-btn', title: 'Theme', onclick: (e: Event) => menu(e.currentTarget as HTMLElement, THEMES.map((t) => ({ label: t.name, checked: settings.get().theme === t.id, onClick: () => settings.set({ theme: t.id }) }))) }, '🎨'),
+      h('button', { class: 'icon-btn', title: 'Settings', onclick: () => settingsDialog(null) }, '⚙'),
+      user ? h('button', { class: 'icon-btn user-chip', onclick: (e: Event) => menu(e.currentTarget as HTMLElement, [{ label: `Signed in as ${user}`, disabled: true, onClick: () => {} }, { label: 'Sign out of GitHub', onClick: () => { gh.signOut(); showDashboard(); } }]) }, githubMark(), ` ${user}`)
+        : h('button', { class: 'btn', onclick: () => githubLoginDialog(() => showDashboard()) }, githubMark(), ' Sign in')),
     h('div', { class: 'dashboard' }, h('div', { class: 'dash-inner' },
-      h('div', { class: 'dash-hero' },
-        h('h1', null, 'Your projects'),
-        h('span', { class: 'grow' }),
-        q,
-        h('button', { class: 'btn primary', onclick: () => newProjectDialog() }, '＋ New project'),
-        h('button', { class: 'btn', onclick: () => importZip() }, '⤒ Upload .zip'),
-        h('button', { class: 'btn', onclick: () => newProjectDialog('gallery') }, '📚 Template gallery'),
-        h('button', { class: 'btn', onclick: () => importFromGithub() }, githubMark(), ' Import my repo'),
+      h('section', { class: 'dash-hero' },
+        h('div', { class: 'hero-text' },
+          h('h1', null, greeting),
+          h('p', null, 'Write LaTeX that compiles right here in your browser. Your files never leave this computer.')),
+        h('div', { class: 'action-row' },
+          action('＋', 'Blank document', 'Start from nothing', blank),
+          action('▤', 'From a template', `${Object.keys(TEMPLATES).length} papers, theses, slides, CVs`, () => newProjectDialog('templates')),
+          action('⎇', 'From GitHub', 'Import a repo or URL', () => importFromGithub()),
+          action('⤒', 'Upload .zip', 'Open an existing project', () => importZip()))),
+      h('div', { class: 'section-head' }, h('h2', null, 'Start from a template'), h('span', { class: 'grow' }),
+        h('button', { class: 'link-btn', onclick: () => newProjectDialog('gallery') }, 'GitHub gallery →')),
+      featured,
+      h('div', { class: 'section-head' }, h('h2', null, 'Recent'), h('span', { class: 'grow' }), q,
         h('label', { class: 'check-row small' }, h('input', { type: 'checkbox', onchange: (e: Event) => { showArchived = (e.target as HTMLInputElement).checked; render(); } }), 'Archived')),
       grid,
-      h('div', { class: 'features' },
-        feature('🔒 Local-first', 'Projects live in your browser (IndexedDB). Nothing is uploaded unless you choose to.'),
-        feature('⚙ TeX Live 2026 in WebAssembly', 'pdfLaTeX, XeLaTeX and LuaLaTeX with BibTeX, Biber and makeindex, compiled on your machine.'),
-        feature('↔ SyncTeX', 'Double-click the PDF to jump to the source; “→ PDF” jumps from source to PDF.'),
-        feature('👥 Live collaboration', 'Peer-to-peer and end-to-end encrypted, with cursors, chat and presence.'),
-        feature('🐙 GitHub sync', 'Sign in with GitHub to import repos, push commits and pull changes.'),
-        feature('🤖 Agent-drivable', 'MCP bridge for Claude Code and other local agents, plus folder sync and a window.overTheLeaf API.'),
-        feature('🕘 History & review', 'Automatic and labelled versions with diffs; line comments with replies.'),
-        feature('🎨 Themes', `${THEMES.length} themes; Vim/Emacs keybindings; dark PDF mode.`)),
+      h('div', { class: 'feature-pills' },
+        ...[['🔒', 'Local-first', 'Projects live in this browser. Nothing is uploaded unless you choose to.'],
+          ['⚙', 'TeX Live 2026 in WebAssembly', 'pdfLaTeX, XeLaTeX and LuaLaTeX with BibTeX, Biber and makeindex.'],
+          ['↔', 'SyncTeX', 'Double-click the PDF to jump to the source.'],
+          ['👥', 'Live collaboration', 'Peer-to-peer and end-to-end encrypted.'],
+          ['🐙', 'GitHub sync', 'Push commits and pull changes.'],
+          ['🤖', 'Agent-drivable', 'MCP bridge for Claude Code and local agents.'],
+          ['🕘', 'History & review', 'Versions with diffs; line comments.'],
+          ['🎨', `${THEMES.length} themes`, 'Vim/Emacs keys; dark PDF mode.']].map(([i, t, d]) => h('span', { class: 'pill', title: d }, `${i} ${t}`))),
     )),
   );
   render();
@@ -82,11 +107,45 @@ async function showDashboard() {
   setTimeout(() => initEngine().catch(() => {}), 1500);
 }
 
-const feature = (title: string, text: string) => h('div', { class: 'feature' }, h('b', null, title), text);
+/** ⌘K / Ctrl+K palette: jump to a project, start from a template, or run an action. */
+function commandPalette(projects: Project[]) {
+  type Item = { kind: string; label: string; run: () => void };
+  const items: Item[] = [
+    ...projects.filter((p) => !p.archived).map((p) => ({ kind: 'Project', label: p.name, run: () => (location.hash = `#/project/${p.id}`) })),
+    { kind: 'Action', label: 'New blank document', run: async () => { const p = await store.createProject('Untitled project', { ...TEMPLATES['Blank document'].files }); location.hash = `#/project/${p.id}`; } },
+    { kind: 'Action', label: 'Import from GitHub', run: () => importFromGithub() },
+    { kind: 'Action', label: 'Upload .zip', run: () => importZip() },
+    { kind: 'Action', label: 'Settings', run: () => settingsDialog(null) },
+    ...Object.keys(TEMPLATES).map((k) => ({ kind: 'Template', label: k, run: () => newProjectDialog('templates', k) })),
+  ];
+  const input = h('input', { class: 'cmdk-input', placeholder: 'Type to search…' });
+  const list = h('div', { class: 'cmdk-list' });
+  let sel = 0, shown: Item[] = [];
+  const overlay = h('div', { class: 'modal-overlay', onclick: (e: Event) => { if (e.target === overlay) close(); } }, h('div', { class: 'cmdk' }, input, list));
+  const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey, true); };
+  const draw = () => {
+    const f = input.value.toLowerCase().trim();
+    shown = items.filter((i) => !f || i.label.toLowerCase().includes(f)).slice(0, 40);
+    sel = Math.min(sel, Math.max(0, shown.length - 1));
+    list.replaceChildren(...shown.map((i, n) => h('button', { class: `cmdk-item ${n === sel ? 'sel' : ''}`, onclick: () => { close(); i.run(); } }, h('span', null, i.label), h('small', null, i.kind))));
+    list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') { e.preventDefault(); close(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(sel + 1, shown.length - 1); draw(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(sel - 1, 0); draw(); }
+    else if (e.key === 'Enter' && shown[sel]) { e.preventDefault(); const i = shown[sel]; close(); i.run(); }
+  };
+  input.oninput = () => { sel = 0; draw(); };
+  document.addEventListener('keydown', onKey, true);
+  document.body.append(overlay);
+  draw();
+  input.focus();
+}
 
-function newProjectDialog(initialTab: 'templates' | 'gallery' | 'url' = 'templates') {
+function newProjectDialog(initialTab: 'templates' | 'gallery' | 'url' = 'templates', preselect?: string) {
   let tab = initialTab;
-  let chosen = 'Article';
+  let chosen = preselect && TEMPLATES[preselect] ? preselect : 'Article';
   let cat = 'All';
   let gallery: GalleryEntry[] | null = null;
   let galleryError = '';
@@ -242,7 +301,10 @@ window.addEventListener('hashchange', route);
 // ================= Keyboard shortcuts =================
 document.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
-  if (!app.project) return;
+  if (!app.project) {
+    if (mod && e.key.toLowerCase() === 'k' && !document.querySelector('.cmdk')) { e.preventDefault(); store.listProjects().then(commandPalette); }
+    return;
+  }
   if (mod && (e.key === 's' || e.key === 'Enter')) { e.preventDefault(); app.compile(); }
   else if (mod && e.altKey && e.key === 'ArrowRight') { e.preventDefault(); app.syncToPdf(); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); app.toggleDrawer('comments'); }

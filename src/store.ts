@@ -2,7 +2,7 @@
 // user's own machine. Nothing is sent to a server unless the user explicitly
 // pushes to GitHub or joins a peer-to-peer collaboration room.
 
-export type Engine = 'pdflatex' | 'xelatex' | 'lualatex';
+export type Engine = 'pdflatex' | 'xelatex' | 'lualatex' | 'typst';
 
 export interface Project {
   id: string;

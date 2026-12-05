@@ -4,7 +4,7 @@
 // browser through the app's own engine (so previews show real output).
 //
 //   npm run dev                       # in another terminal (default http://localhost:5173)
-//   npm run previews [-- <url>] [-- <name filter>]
+//   npm run previews [-- <url>] [-- <name filter | cat:<category>>]
 //
 // Needs Chrome/Chromium; set CHROME=/path/to/chrome if it is not /usr/bin/google-chrome.
 import { chromium } from 'playwright-core';
@@ -19,8 +19,10 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME || '/
 const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage();
 await page.goto(url);
 await page.waitForSelector('.dash-hero');
-const names = await page.evaluate(async () => Object.keys((await import('/src/templates.ts')).TEMPLATES));
-for (const name of names.filter((n) => n.includes(filter))) {
+const all = await page.evaluate(async () => Object.entries((await import('/src/templates.ts')).TEMPLATES).map(([n, t]) => [n, t.category]));
+// filter: a name substring, or "cat:<category>" for a whole category
+const names = all.filter(([n, c]) => (filter.startsWith('cat:') ? c === filter.slice(4) : n.includes(filter))).map(([n]) => n);
+for (const name of names) {
   const res = await page.evaluate(async (name) => {
     const { templateSlug } = await import('/src/templates.ts');
     const { firstPagePng } = await import('/src/pdfview.ts');
