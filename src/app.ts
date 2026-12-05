@@ -5,7 +5,8 @@ import { settings, isTextPath, type Project, type FileContent } from './store';
 import { Editor } from './editor';
 import { PdfView } from './pdfview';
 import { SyncTex } from './synctex';
-import { compile as runCompile, initEngine, engineReady, type CompileOutput, type Diagnostic } from './compiler';
+import { ensureTexPackages } from './library';
+import { compile as runCompile, forgetAux, initEngine, engineReady, type CompileOutput, type Diagnostic } from './compiler';
 import { CollabSession } from './collab';
 import { FolderSync, ensurePermission } from './localfolder';
 import * as T from './texttools';
@@ -249,7 +250,13 @@ export class App {
     if (showProgress && !this.lastCompile) this.renderPdfEmpty('loading');
     const project = this.project;
     try {
-      const out = await runCompile({ files: this.fileRecord(), mainFile: project.mainFile, engine: project.engine, draft: settings.get().draftMode },
+      let extraFiles: Record<string, FileContent> | undefined;
+      if (project.texPackages?.length && !this.isTypst) {
+        const missing = await ensureTexPackages(settings.get().libraryRepo.trim(), project.texPackages);
+        if (missing.length) toast(`TeX packages not available in this browser: ${missing.join(', ')} (set your template library in Settings → GitHub)`, 'error');
+        extraFiles = (await store.loadTexPackages(project.texPackages)).files;
+      }
+      const out = await runCompile({ files: this.fileRecord(), mainFile: project.mainFile, engine: project.engine, draft: settings.get().draftMode, cacheKey: project.id, extraFiles },
         (msg, pct) => { this.setStatus(msg); if (pct !== undefined) this.updateProgress(pct); });
       if (this.project !== project) return;
       this.lastCompile = out;
@@ -886,6 +893,11 @@ export class App {
         ? { label: 'Live preview while typing (Typst)', checked: s.typstLive, onClick: () => settings.set({ typstLive: !s.typstLive }) }
         : { label: 'Auto-compile while typing', checked: s.autoCompile, onClick: () => settings.set({ autoCompile: !s.autoCompile }) },
       { label: 'Draft mode (faster, no images)', checked: s.draftMode, onClick: () => { settings.set({ draftMode: !s.draftMode }); this.compile(); } },
+      ...(this.isTypst ? [] : [{ label: 'Clean build (forget .aux/.toc/.bbl, full recompile)', onClick: () => { forgetAux(p.id); this.compile(); } }]),
+      ...(p.texPackages?.length ? [{ label: `Extra TeX packages: ${p.texPackages.join(', ')}`, onClick: async () => {
+        const v = await promptDialog('Extra TeX packages', 'TeX Live packages missing from the in-browser bundle, cached in this browser and added to every compile (comma-separated; empty to remove). Normal TeX installs already have them.', p.texPackages!.join(', '));
+        if (v !== null) { const list = v.split(/[\s,]+/).filter(Boolean); await this.updateProject({ texPackages: list.length ? list : undefined }); forgetAux(p.id); this.compile(); }
+      } }] : []),
       '-',
       { label: `Main document: ${p.mainFile}`, onClick: async () => {
         const choices = [...this.files.keys()].filter((f) => /\.(tex|typ)$/.test(f));

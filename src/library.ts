@@ -3,10 +3,11 @@
 //   { templates: [{ id, title, category, engine, main, license, source, compiles, files: [...],
 //                   vendored?: [pkg], preview?: "previews/<id>.png" }] }
 // Template files live in templates/<id>/; TeX Live packages missing from the WebAssembly
-// bundle are stored once as texmf/<pkg>.tar.gz and unpacked into the project when needed.
+// bundle are stored once as texmf/<pkg>.tar.gz; they go to the browser's shared package cache and
+// the project only records their names (Project.texPackages), so its file tree stays clean.
 // Build such a repository with tools/build-library.py from the latex-paper-templates kit.
 import { fetchRawFile } from './github';
-import { isTextPath } from './store';
+import { isTextPath, loadTexPackages, saveTexPackage } from './store';
 import { untar } from './universe';
 
 export interface LibraryTemplate {
@@ -40,28 +41,47 @@ export function libraryThumb(repo: string, t: LibraryTemplate): Promise<string> 
   return thumbs.get(key)!;
 }
 
-/** Download one template (and any vendored TeX Live packages) as project files. */
+async function fetchPackage(owner: string, name: string, pkg: string): Promise<Record<string, Uint8Array>> {
+  const bytes = await fetchRawFile(owner, name, `texmf/${pkg}.tar.gz`);
+  const tar = new Uint8Array(await new Response(new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  const out: Record<string, Uint8Array> = {};
+  for (const [p, data] of untar(tar)) out[p.split('/').pop()!] = data;
+  return out;
+}
+
+/** Make sure the named TeX Live packages are in the browser's package cache, fetching missing ones
+ *  from the library repository. Returns the names that could not be found. */
+export async function ensureTexPackages(repo: string, names: string[]): Promise<string[]> {
+  const { missing } = await loadTexPackages(names);
+  if (!missing.length || !repo) return missing;
+  const { owner, name } = split(repo);
+  const still: string[] = [];
+  for (const pkg of missing) {
+    try { await saveTexPackage(pkg, await fetchPackage(owner, name, pkg)); } catch { still.push(pkg); }
+  }
+  return still;
+}
+
+/** Download one template as project files; the TeX Live packages it needs go to the package cache. */
 export async function fetchLibraryTemplate(repo: string, t: LibraryTemplate, onProgress?: (done: number, total: number) => void) {
   const { owner, name } = split(repo);
   const files: Record<string, string | Uint8Array> = {};
-  const queue = [...t.files.map((f) => ({ path: `templates/${t.id}/${f}`, rel: f })), ...(t.vendored || []).map((p) => ({ path: `texmf/${p}.tar.gz`, rel: '' }))];
-  const total = queue.length;
+  const queue = t.files.map((f) => ({ path: `templates/${t.id}/${f}`, rel: f }));
+  const total = queue.length + (t.vendored?.length || 0);
   let done = 0;
-  const vendoredFiles: Record<string, Uint8Array> = {};
   const worker = async () => {
     while (queue.length) {
       const { path, rel } = queue.shift()!;
       const bytes = await fetchRawFile(owner, name, path);
-      if (rel) files[rel] = isTextPath(rel) ? new TextDecoder().decode(bytes) : bytes;
-      else {
-        const tar = new Uint8Array(await new Response(new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
-        for (const [p, data] of untar(tar)) vendoredFiles[p.split('/').pop()!] = data;
-      }
+      files[rel] = isTextPath(rel) ? new TextDecoder().decode(bytes) : bytes;
       onProgress?.(++done, total);
     }
   };
   await Promise.all(Array.from({ length: 6 }, worker));
-  // Vendored package files sit at the project root, where TeX finds them; the template's own files win.
-  for (const [f, data] of Object.entries(vendoredFiles)) if (!(f in files)) files[f] = isTextPath(f) ? new TextDecoder().decode(data) : data;
+  for (const pkg of t.vendored || []) {
+    const { missing } = await loadTexPackages([pkg]);
+    if (missing.length) await saveTexPackage(pkg, await fetchPackage(owner, name, pkg));
+    onProgress?.(++done, total);
+  }
   return files;
 }

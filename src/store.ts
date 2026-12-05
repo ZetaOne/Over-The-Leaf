@@ -15,6 +15,9 @@ export interface Project {
   archived?: boolean;
   github?: { owner: string; repo: string; branch: string; lastSha?: string };
   collabRoom?: string;
+  /** TeX Live packages the WebAssembly bundle lacks, kept in the browser's package cache (not in the
+   *  project's files) and added to every compile. Standard TeX installs already have them. */
+  texPackages?: string[];
 }
 
 export type FileContent = string | Uint8Array;
@@ -36,7 +39,7 @@ export interface Snapshot {
 }
 
 const DB_NAME = 'over-the-leaf';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 let dbPromise: Promise<IDBDatabase> | null = null;
 
 function db(): Promise<IDBDatabase> {
@@ -45,12 +48,12 @@ function db(): Promise<IDBDatabase> {
       const req = indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
         const d = req.result;
-        d.createObjectStore('projects', { keyPath: 'id' });
-        const files = d.createObjectStore('files', { keyPath: ['projectId', 'path'] });
-        files.createIndex('byProject', 'projectId');
-        const snaps = d.createObjectStore('snapshots', { keyPath: 'id' });
-        snaps.createIndex('byProject', 'projectId');
-        d.createObjectStore('handles'); // FileSystemDirectoryHandle per project
+        const has = (n: string) => d.objectStoreNames.contains(n);
+        if (!has('projects')) d.createObjectStore('projects', { keyPath: 'id' });
+        if (!has('files')) d.createObjectStore('files', { keyPath: ['projectId', 'path'] }).createIndex('byProject', 'projectId');
+        if (!has('snapshots')) d.createObjectStore('snapshots', { keyPath: 'id' }).createIndex('byProject', 'projectId');
+        if (!has('handles')) d.createObjectStore('handles'); // FileSystemDirectoryHandle per project
+        if (!has('texpkgs')) d.createObjectStore('texpkgs'); // TeX Live package name → { file name: bytes }
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -342,3 +345,21 @@ export const settings = {
     return () => listeners.delete(l);
   },
 };
+
+// ---- Extra TeX Live packages (shared by all projects) ----------------------------------------
+const pkgMemo = new Map<string, Record<string, Uint8Array>>();
+export async function saveTexPackage(name: string, files: Record<string, Uint8Array>) {
+  pkgMemo.set(name, files);
+  const t = await tx('texpkgs', 'readwrite');
+  await wrap(t.objectStore('texpkgs').put(files, name));
+}
+/** Files of the named packages that are in the cache, plus the names that are missing. */
+export async function loadTexPackages(names: string[]): Promise<{ files: Record<string, Uint8Array>; missing: string[] }> {
+  const files: Record<string, Uint8Array> = {}, missing: string[] = [];
+  for (const n of names) {
+    let p = pkgMemo.get(n);
+    if (!p) { const t = await tx('texpkgs'); p = await wrap(t.objectStore('texpkgs').get(n) as IDBRequest<Record<string, Uint8Array> | undefined>); if (p) pkgMemo.set(n, p); }
+    if (p) for (const [f, c] of Object.entries(p)) files[f] ??= c; else missing.push(n);
+  }
+  return { files, missing };
+}

@@ -22,6 +22,8 @@ export interface CompileOutput {
   log: string;
   diagnostics: Diagnostic[];
   durationMs: number;
+  /** TeX passes this compile ran (1 when the incremental fast path sufficed). */
+  passes?: number;
 }
 
 type Status = (msg: string, percent?: number) => void;
@@ -100,6 +102,37 @@ export interface CompileRequest {
   mainFile: string;
   engine: Engine;
   draft?: boolean;
+  /** Identifies the document across compiles (e.g. project id); enables incremental compiles. */
+  cacheKey?: string;
+  /** Files added to the TeX run but not part of the project (vendored TeX Live packages). */
+  extraFiles?: Record<string, FileContent>;
+}
+
+// ---- Incremental compiles -------------------------------------------------------------------
+// busytex starts every compile in an empty folder, so by itself it must rebuild .aux/.toc/.bbl
+// with 3–4 TeX passes each time. Like latexmk, we keep those files between compiles and run a
+// single pass, adding passes only when cross-references actually changed, and BibTeX/makeindex
+// only when citations, .bib files or index entries changed.
+const AUX_RE = /\.(aux|bbl|toc|lof|lot|out|nav|snm|vrb|ind|gls|acr|thm|loa|lol|bcf|mtc\d*|maf|tdo|lox|nls)$/i;
+const RERUN_RE = /Rerun to get|Label\(s\) may have changed|Rerun LaTeX|run LaTeX again|Please rerun/; // not the bare package name “rerunfilecheck”, which every hyperref log lists
+interface AuxState { files: Record<string, Uint8Array>; bibSig: string; idxSig: string }
+const auxCache = new Map<string, AuxState>();
+export function forgetAux(key?: string) { if (key === undefined) auxCache.clear(); else for (const k of auxCache.keys()) if (k.startsWith(key)) auxCache.delete(k); }
+
+function hash(str: string) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36) + ':' + str.length; }
+const dec = new TextDecoder();
+const asText = (c: FileContent) => (typeof c === 'string' ? c : dec.decode(c));
+/** What BibTeX/biber output depends on: the citations and bib settings in the .aux files, plus the .bib/.bst files. */
+function bibSignature(out: Record<string, Uint8Array>, inputs: FileInput[]) {
+  const cites = Object.entries(out).filter(([p]) => /\.(aux|bcf)$/i.test(p)).sort().map(([, c]) =>
+    dec.decode(c).split('\n').filter((l) => /\\(citation|bibdata|bibstyle|abx@aux@cite|abx@aux@refcontext)|<bcf:(datasource|citekey)/.test(l)).join('\n')).join('\n');
+  const bibs = inputs.filter((f) => /\.(bib|bst|bbx|cbx)$/i.test(f.path)).sort((a, b) => (a.path < b.path ? -1 : 1)).map((f) => f.path + hash(asText(f.content))).join();
+  return hash(cites + '|' + bibs);
+}
+function sameAux(a: Record<string, Uint8Array>, b: Record<string, Uint8Array>) {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)].filter((k) => !/\.(bbl|ind|bcf)$/i.test(k)));
+  for (const k of keys) { const x = a[k], y = b[k]; if (!x || !y || x.length !== y.length || x.some((v, i) => v !== y[i])) return false; }
+  return true;
 }
 
 function detectBib(files: Record<string, FileContent>) {
@@ -142,25 +175,81 @@ async function doCompile(req: CompileRequest, onStatus: Status): Promise<Compile
     }
     files.push({ path, content: c });
   }
+  const extra = Object.entries(req.extraFiles || {}).filter(([p]) => !(p in req.files)).map(([path, content]) => ({ path, content }));
+  const inputs = [...files, ...extra];
+  const inputPaths = new Set(inputs.map((f) => f.path));
   const bib = detectBib(req.files);
   const driver =
     req.engine === 'xelatex' ? 'xetex_bibtex8_dvipdfmx' : req.engine === 'lualatex' ? 'luahbtex_bibtex8' : 'pdftex_bibtex8';
+  const key = req.cacheKey ? `${req.cacheKey}|${req.mainFile}|${req.engine}|${req.draft ? 1 : 0}` : '';
   let res: CompileResult;
-  const run = (level: Level | null) =>
-    runner!.compile(files, req.mainFile, bib.bibtex, bib.biber, bib.makeindex, true, 'silent', driver as never, level ? [PKG(level)] : null);
-  try {
+  let passes = 0;
+  /** One busytex run: `full` = the complete pipeline (TeX, BibTeX, makeindex, reruns); otherwise a single TeX pass. */
+  const run = async (aux: Record<string, Uint8Array>, full: boolean) => {
+    const withAux = [...inputs, ...Object.entries(aux).filter(([p]) => !inputPaths.has(p)).map(([path, content]) => ({ path, content }))];
+    const go = (level: Level | null) => full
+      ? runner!.compile(withAux, req.mainFile, bib.bibtex, bib.biber, bib.makeindex, true, 'silent', driver as never, level ? [PKG(level)] : null)
+      : runner!.compile(withAux, req.mainFile, false, false, false, false, 'silent', driver as never, level ? [PKG(level)] : null);
     const auto = settings.get().texPackages === 'auto';
     let level: Level = auto ? autoLevel() : (settings.get().texPackages as Level);
-    res = await run(auto ? level : null);
-    while (auto && !res.pdf?.byteLength && MISSING_RE.test(res.log || '') && level !== 'extra') {
+    let r = await go(auto ? level : null);
+    while (auto && !r.pdf?.byteLength && MISSING_RE.test(r.log || '') && level !== 'extra') {
       level = LEVELS[LEVELS.indexOf(level) + 1];
       localStorage.setItem(LEVEL_KEY, level);
       onStatus(`Document needs more of TeX Live — fetching the “${level}” bundle (one-time download)…`);
-      res = await run(level);
+      r = await go(level);
     }
+    passes += full ? (r.logs || []).filter((l) => /^(pdf|xe|lua)\S*latex/.test(l.cmd)).length : 1;
+    return r;
+  };
+  /** The auxiliary files the last run left behind (.aux, .toc, .bbl…), or null if they can't be read. */
+  const harvest = async (): Promise<Record<string, Uint8Array> | null> => {
+    if (!key) return null;
+    try {
+      const out: Record<string, Uint8Array> = {};
+      for (const f of await runner!.readProjectFiles()) if (AUX_RE.test(f.path) && !inputPaths.has(f.path) && f.content instanceof Uint8Array) out[f.path] = f.content;
+      return Object.keys(out).length ? out : null;
+    } catch { return null; }
+  };
+  const idxSig = async () => (bib.makeindex ? hash((await runner!.readProjectFiles().catch(() => [])).filter((f) => /\.idx$/.test(f.path)).map((f) => asText(f.content as FileContent)).join()) : '');
+  const ok = (r: CompileResult) => !!r.pdf?.byteLength;
+  try {
+    // Without BibTeX/makeindex, a first compile is just passes until the .aux settles (usually 2), not busytex's fixed 3–4.
+    const prev = key ? auxCache.get(key) ?? (bib.bibtex || bib.biber || bib.makeindex ? undefined : { files: {}, bibSig: '', idxSig: '' }) : undefined;
+    let aux: Record<string, Uint8Array> | null = null;
+    if (prev) {
+      // Fast path: one pass on top of the previous auxiliary files.
+      res = await run(prev.files, false);
+      // A stale .aux can itself cause errors (e.g. a package was removed); then start clean.
+      if (!ok(res) && /\.(aux|toc|out|nav|bbl|lof|lot)\b/.test(parseLog(res.log || '', req.mainFile).filter((d) => d.severity === 'error').map((d) => `${d.file} ${d.context || ''}`).join(' '))) {
+        auxCache.delete(key);
+        res = await run({}, true);
+        aux = await harvest();
+      } else if (ok(res) && (aux = await harvest())) {
+        const sig = bibSignature(aux, inputs), isig = await idxSig();
+        if (((bib.bibtex || bib.biber) && sig !== prev.bibSig) || (bib.makeindex && isig !== prev.idxSig)) {
+          onStatus('Citations or index changed — running BibTeX/makeindex…');
+          res = await run(aux, true);
+          aux = await harvest();
+        } else {
+          let before = prev.files;
+          for (let i = 0; i < 3 && aux && (RERUN_RE.test(res.log || '') || !sameAux(before, aux)); i++) {
+            onStatus(`Cross-references changed — pass ${i + 2}…`);
+            before = aux;
+            res = await run(aux, false);
+            if (!ok(res)) break;
+            aux = await harvest();
+          }
+        }
+      }
+    } else {
+      res = await run({}, true);
+      aux = await harvest();
+    }
+    if (key && ok(res) && aux) auxCache.set(key, { files: aux, bibSig: bibSignature(aux, inputs), idxSig: await idxSig() });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    return { success: false, log: msg, diagnostics: [{ severity: 'error', message: msg }], durationMs: performance.now() - t0 };
+    return { success: false, log: msg, diagnostics: [{ severity: 'error', message: msg }], durationMs: performance.now() - t0, passes };
   }
   // The main .log of the last TeX pass is the most useful one.
   const texLogs = (res.logs || []).filter((l) => l.log);
@@ -179,6 +268,7 @@ async function doCompile(req: CompileRequest, onStatus: Status): Promise<Compile
     log: [fullLog, ...(res.logs || []).filter((l) => l.stderr || l.stdout).map((l) => `\n--- ${l.cmd} ---\n${l.stdout}\n${l.stderr}`)].join('\n'),
     diagnostics,
     durationMs: performance.now() - t0,
+    passes,
   };
 }
 

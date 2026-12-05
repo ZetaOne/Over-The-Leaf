@@ -11,10 +11,10 @@ peer-to-peer live session.
 
 | | |
 |---|---|
-| **Compile in the browser** | pdfLaTeX, XeLaTeX, LuaLaTeX, plus BibTeX, Biber (BibLaTeX) and makeindex, using [texlyre-busytex](https://github.com/TeXlyre/texlyre-busytex) (TeX Live 2026 → WASM) in a Web Worker. Works offline after the first download. |
+| **Compile in the browser** | pdfLaTeX, XeLaTeX, LuaLaTeX, plus BibTeX, Biber (BibLaTeX) and makeindex, using [texlyre-busytex](https://github.com/TeXlyre/texlyre-busytex) (TeX Live 2026 → WASM) in a Web Worker. Works offline after the first download. Recompiles are incremental, like latexmk: `.aux`/`.toc`/`.bbl` are kept between compiles, so an edit usually needs one TeX pass (0.5–2 s instead of 2.5–7 s); extra passes, BibTeX and makeindex run only when references, citations, `.bib` files or index entries change. *Compile ▾ → Clean build* starts fresh. |
 | **Typst** | The official [Typst](https://github.com/typst/typst) compiler in WebAssembly ([typst.ts](https://github.com/Myriad-Dreamin/typst.ts)), loaded only when a Typst project is opened. Live preview as you type (typically 5–30 ms per compile), Typst highlighting, autocomplete, linting and folding ([codemirror-lang-typst](https://github.com/kxxt/codemirror-lang-typst)), code formatting with [typstyle](https://github.com/Enter-tainer/typstyle) (Shift+Alt+F), click-to-jump between PDF and source, and `@preview` packages fetched from Typst Universe on demand. Fonts are self-hosted in `public/typst-fonts/` so it works offline. |
 | **Typst Universe** | Browse the community's Typst templates (834 that work with the bundled compiler: papers, theses, slides, CVs, books…) with thumbnails; the index and the chosen template are downloaded only when you open the tab. |
-| **My library** | Point Settings → GitHub → *Template library repository* at a repo of your own (private works with your GitHub sign-in) containing a `library.json` catalogue, and its templates appear as a “My library” tab in New project. Only the chosen template's files are downloaded; TeX Live packages missing from the WebAssembly bundle can ride along as `texmf/<pkg>.tar.gz`. |
+| **My library** | Point Settings → GitHub → *Template library repository* at a repo of your own (private works with your GitHub sign-in) containing a `library.json` catalogue, and its templates appear as a “My library” tab in New project. Only the chosen template's files are downloaded; TeX Live packages missing from the WebAssembly bundle can ride along as `texmf/<pkg>.tar.gz`: they go to a package cache in the browser shared by all projects and are added at compile time, so they never clutter the file tree, the GitHub push or the zip (normal TeX installs already have them). The project lists them under *Compile ▾ → Extra TeX packages*. |
 | **LaTeX → Typst** | *Convert this project to Typst…* (compile menu) adds a `.typ` next to every `.tex` (sections, emphasis, lists, maths via [tex2typst](https://github.com/qwinsi/tex2typst), figures, tables, code, citations, cross-references, bibliography); commands without a Typst equivalent are listed at the top. All built-in LaTeX templates convert and compile. Pasting LaTeX maths into a `.typ` file converts it automatically. |
 | **Editor** | CodeMirror 6 with LaTeX/BibTeX highlighting; autocomplete for commands, environments, `\ref`, `\cite` (from your .bib), `\input` and `\includegraphics`; folding of environments and sections; find & replace; spell check; Vim/Emacs keybindings; formatting toolbar; symbol palette; figure/table/reference inserters. |
 | **PDF preview** | pdf.js with zoom, fit width/page, selectable text and dark mode. |
@@ -120,7 +120,7 @@ src/
   main.ts        boot, dashboard, routing, agent API implementation
   app.ts         project state; one path for edits from editor/agent/disk/collaborators; workspace UI
   editor.ts      CodeMirror 6 setup, LaTeX language, completion, folding, comments gutter
-  compiler.ts    texlyre-busytex wrapper, automatic bundle selection, log parser
+  compiler.ts    texlyre-busytex wrapper, incremental compiles, automatic bundle selection, log parser
   typst.ts       Typst worker client      typst-worker.ts  typst.ts compiler in a Web Worker
   typst-format.ts typstyle (WASM)          tex-to-typst.ts  LaTeX → Typst converter
   universe.ts    Typst Universe index + template download (tar.gz reader)

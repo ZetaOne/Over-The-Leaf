@@ -279,7 +279,7 @@ function newProjectDialog(initialTab: 'templates' | 'library' | 'universe' | 'ga
     try {
       status.textContent = `Downloading ${t.title}…`;
       const files = await fetchLibraryTemplate(libRepo, t, (d, n) => (status.textContent = `Downloading ${t.title}: ${d}/${n} files…`));
-      await create(name.value && name.value !== 'Untitled project' ? name.value : t.title, files, { engine: (t.engine as Project['engine']) || 'pdflatex', mainFile: t.main });
+      await create(name.value && name.value !== 'Untitled project' ? name.value : t.title, files, { engine: (t.engine as Project['engine']) || 'pdflatex', mainFile: t.main, ...(t.vendored?.length ? { texPackages: t.vendored } : {}) });
     } catch (e) { status.textContent = (e as Error).message; }
   };
   const createFromUniverse = async (u: UniverseTemplate) => {
