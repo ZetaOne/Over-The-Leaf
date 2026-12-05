@@ -5,11 +5,13 @@
 // into the new project, as publisher templates on other platforms do.
 import type { Engine } from './store';
 import { LLM_TEMPLATES } from './templates-llm';
+import { TYPST_TEMPLATES } from './templates-typst';
 
 export interface Template {
   category: string;
   description: string;
   engine?: Engine;
+  main?: string; // main document, default main.tex
   assets?: string[]; // folders under public/template-assets/
   files: Record<string, string>;
 }
@@ -1011,6 +1013,7 @@ The cut-off frequency is $f_c = \frac{1}{2\pi RC}$.
     },
   },
   ...LLM_TEMPLATES,
+  ...TYPST_TEMPLATES,
 };
 
 export const templateSlug = (name: string) =>

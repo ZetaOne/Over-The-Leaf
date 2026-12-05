@@ -12,12 +12,15 @@ peer-to-peer live session.
 | | |
 |---|---|
 | **Compile in the browser** | pdfLaTeX, XeLaTeX, LuaLaTeX, plus BibTeX, Biber (BibLaTeX) and makeindex, using [texlyre-busytex](https://github.com/TeXlyre/texlyre-busytex) (TeX Live 2026 → WASM) in a Web Worker. Works offline after the first download. |
+| **Typst** | The official [Typst](https://github.com/typst/typst) compiler in WebAssembly ([typst.ts](https://github.com/Myriad-Dreamin/typst.ts)), loaded only when a Typst project is opened. Live preview as you type (typically 5–30 ms per compile), Typst highlighting, autocomplete, linting and folding ([codemirror-lang-typst](https://github.com/kxxt/codemirror-lang-typst)), code formatting with [typstyle](https://github.com/Enter-tainer/typstyle) (Shift+Alt+F), click-to-jump between PDF and source, and `@preview` packages fetched from Typst Universe on demand. Fonts are self-hosted in `public/typst-fonts/` so it works offline. |
+| **Typst Universe** | Browse the community's Typst templates (834 that work with the bundled compiler: papers, theses, slides, CVs, books…) with thumbnails; the index and the chosen template are downloaded only when you open the tab. |
+| **LaTeX → Typst** | *Convert this project to Typst…* (compile menu) adds a `.typ` next to every `.tex` (sections, emphasis, lists, maths via [tex2typst](https://github.com/qwinsi/tex2typst), figures, tables, code, citations, cross-references, bibliography); commands without a Typst equivalent are listed at the top. All built-in LaTeX templates convert and compile. Pasting LaTeX maths into a `.typ` file converts it automatically. |
 | **Editor** | CodeMirror 6 with LaTeX/BibTeX highlighting; autocomplete for commands, environments, `\ref`, `\cite` (from your .bib), `\input` and `\includegraphics`; folding of environments and sections; find & replace; spell check; Vim/Emacs keybindings; formatting toolbar; symbol palette; figure/table/reference inserters. |
 | **PDF preview** | pdf.js with zoom, fit width/page, selectable text and dark mode. |
 | **SyncTeX** | Double-click the PDF to jump to the source line; **→ PDF** (Ctrl+Alt+→) goes from source to PDF. |
 | **Errors** | Parsed log with errors, warnings and bad boxes, each linked to file and line; inline markers in the editor; raw log. |
 | **Projects** | Multi-file projects, folders, drag & drop and upload, zip import/export, rename/move, main-document selection, duplicate, archive. |
-| **Templates** | 36 built-in templates (with page-1 thumbnails), all tested to compile: IEEE (conference and journal), ACM, Springer LNCS, Elsevier, APS REVTeX, MNRAS, AMS, theses, KOMA-Script, memoir book, Beamer (incl. Metropolis), posters (tikzposter, beamerposter), CVs, letters, exams, homework, lecture notes, Tufte, lab reports, algorithms, chemistry, circuits, TikZ/pgfplots. Also a **gallery of open-licensed GitHub template repos** (loaded only when opened, `public/template-gallery.json`) and **import from any GitHub URL**. |
+| **Templates** | 66 built-in templates, including 25 **Created by LLM** templates modelled on the venues and books of a computational-neuroscience reading library (PLOS, eLife, Cell Press, J Neurosci, PNAS, Nature, PRL, Frontiers, SIAM, IOP, bioRxiv/arXiv preprints, reviews, textbooks, response-to-reviewers, grant proposals; unofficial look-alikes using standard packages) and 5 **Typst** templates. The original 36 (with page-1 thumbnails), all tested to compile: IEEE (conference and journal), ACM, Springer LNCS, Elsevier, APS REVTeX, MNRAS, AMS, theses, KOMA-Script, memoir book, Beamer (incl. Metropolis), posters (tikzposter, beamerposter), CVs, letters, exams, homework, lecture notes, Tufte, lab reports, algorithms, chemistry, circuits, TikZ/pgfplots. Also a **gallery of open-licensed GitHub template repos** (loaded only when opened, `public/template-gallery.json`) and **import from any GitHub URL**. |
 | **History** | Automatic and labelled versions, side-by-side line diffs, restore a single file or the whole project. |
 | **Review** | Line comments with replies, resolve and re-open. Stored in `.overtheleaf/comments.json`, so they travel with GitHub, folder sync and live sessions. |
 | **Live collaboration** | Real-time co-editing with Yjs over WebRTC (peer-to-peer, encrypted with the room password), with remote cursors, presence and chat. |
@@ -117,6 +120,9 @@ src/
   app.ts         project state; one path for edits from editor/agent/disk/collaborators; workspace UI
   editor.ts      CodeMirror 6 setup, LaTeX language, completion, folding, comments gutter
   compiler.ts    texlyre-busytex wrapper, automatic bundle selection, log parser
+  typst.ts       Typst worker client      typst-worker.ts  typst.ts compiler in a Web Worker
+  typst-format.ts typstyle (WASM)          tex-to-typst.ts  LaTeX → Typst converter
+  universe.ts    Typst Universe index + template download (tar.gz reader)
   pdfview.ts     pdf.js viewer        synctex.ts   SyncTeX parser (forward + inverse)
   github.ts      GitHub REST (auth, import, push, pull)
   collab.ts      Yjs + y-webrtc session, presence, chat
@@ -126,7 +132,8 @@ src/
   store.ts       IndexedDB persistence and settings
 bridge/server.js MCP server ⇄ WebSocket ⇄ browser tab
 worker/          optional OAuth CORS proxy
-scripts/         fetch-template-assets.mjs (publisher classes from CTAN)
+scripts/         fetch-template-assets.mjs (publisher classes from CTAN), fetch-typst-fonts.mjs,
+                 generate-previews.mjs (template thumbnails), prepare-pages.mjs
 ```
 
 ## Limitations and roadmap
@@ -135,6 +142,7 @@ scripts/         fetch-template-assets.mjs (publisher classes from CTAN)
 - No visual (rich-text) editor or track changes yet. Comments and history cover review for now.
 - TeX's `--halt-on-error` mode means a fatal error produces no PDF; the previous PDF stays visible.
 - Folder sync needs a Chromium-based browser.
+- Typst: the bundled compiler is Typst 0.14.2; Universe templates that need a newer Typst are offered in their newest compatible version or hidden. Typst has no SyncTeX, so PDF↔source jumps match text.
 - A desktop wrapper (Tauri) would remove the need for the OAuth proxy and allow larger local TeX trees.
 
 ## License

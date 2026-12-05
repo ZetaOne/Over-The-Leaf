@@ -5,6 +5,7 @@ import { applyTheme, THEMES } from './themes';
 import { App, leafLogo, githubMark } from './app';
 import { installDialogs, githubLoginDialog, repoPicker, settingsDialog, restoreSnapshot } from './dialogs';
 import { TEMPLATES, TEMPLATE_CATEGORIES, loadGallery, withAssets, templatePreview, type GalleryEntry } from './templates';
+import { loadUniverse, fetchUniverseTemplate, universeThumb, universePage, type UniverseTemplate } from './universe';
 import * as gh from './github';
 import { exposeApi, AgentBridge, type AgentApi } from './agent';
 import { CollabSession } from './collab';
@@ -58,7 +59,7 @@ async function showDashboard() {
   const blank = async () => { const p = await store.createProject('Untitled project', { ...TEMPLATES['Blank document'].files }); location.hash = `#/project/${p.id}`; };
   const action = (icon: string, title: string, sub: string, onclick: () => void) =>
     h('button', { class: 'action-tile', onclick }, h('span', { class: 'action-icon' }, icon), h('span', null, h('b', null, title), h('small', null, sub)));
-  const FEATURED = ['Article', 'PLOS-style research article', 'eLife-style research article', 'IEEE conference paper', 'Nature-style article (Nature, Nature Neuroscience)', 'Thesis / dissertation', 'Beamer — Metropolis theme', 'CV — moderncv'].filter((k) => TEMPLATES[k]);
+  const FEATURED = ['Article', 'Typst — article', 'PLOS-style research article', 'eLife-style research article', 'IEEE conference paper', 'Nature-style article (Nature, Nature Neuroscience)', 'Thesis / dissertation', 'Beamer — Metropolis theme', 'CV — moderncv'].filter((k) => TEMPLATES[k]);
   const featured = h('div', { class: 'tpl-strip' }, ...FEATURED.map((k) =>
     h('button', { class: 'tpl-mini', title: `New project from “${k}”`, onclick: () => newProjectDialog('templates', k) },
       h('div', { class: 'tpl-mini-page' }, h('img', { src: templatePreview(k), alt: '', loading: 'lazy', onerror: (e: Event) => ((e.target as HTMLElement).style.visibility = 'hidden'),
@@ -79,13 +80,14 @@ async function showDashboard() {
       h('section', { class: 'dash-hero' },
         h('div', { class: 'hero-text' },
           h('h1', null, greeting),
-          h('p', null, 'Write LaTeX that compiles right here in your browser. Your files never leave this computer.')),
+          h('p', null, 'Write LaTeX or Typst that compiles right here in your browser. Your files never leave this computer.')),
         h('div', { class: 'action-row' },
           action('＋', 'Blank document', 'Start from nothing', blank),
           action('▤', 'From a template', `${Object.keys(TEMPLATES).length} papers, theses, slides, CVs`, () => newProjectDialog('templates')),
           action('⎇', 'From GitHub', 'Import a repo or URL', () => importFromGithub()),
           action('⤒', 'Upload .zip', 'Open an existing project', () => importZip()))),
       h('div', { class: 'section-head' }, h('h2', null, 'Start from a template'), h('span', { class: 'grow' }),
+        h('button', { class: 'link-btn', onclick: () => newProjectDialog('universe') }, 'Typst Universe →'),
         h('button', { class: 'link-btn', onclick: () => newProjectDialog('gallery') }, 'GitHub gallery →')),
       featured,
       h('div', { class: 'section-head' }, h('h2', null, 'Recent'), h('span', { class: 'grow' }), q,
@@ -93,6 +95,7 @@ async function showDashboard() {
       grid,
       h('div', { class: 'feature-pills' },
         ...[['🔒', 'Local-first', 'Projects live in this browser. Nothing is uploaded unless you choose to.'],
+          ['𝘵', 'Typst built in', 'Official Typst compiler in WebAssembly: live preview, Universe templates, LaTeX→Typst conversion.'],
           ['⚙', 'TeX Live 2026 in WebAssembly', 'pdfLaTeX, XeLaTeX and LuaLaTeX with BibTeX, Biber and makeindex.'],
           ['↔', 'SyncTeX', 'Double-click the PDF to jump to the source.'],
           ['👥', 'Live collaboration', 'Peer-to-peer and end-to-end encrypted.'],
@@ -143,11 +146,14 @@ function commandPalette(projects: Project[]) {
   input.focus();
 }
 
-function newProjectDialog(initialTab: 'templates' | 'gallery' | 'url' = 'templates', preselect?: string) {
+function newProjectDialog(initialTab: 'templates' | 'universe' | 'gallery' | 'url' = 'templates', preselect?: string) {
   let tab = initialTab;
   let chosen = preselect && TEMPLATES[preselect] ? preselect : 'Article';
   let cat = 'All';
   let gallery: GalleryEntry[] | null = null;
+  let universe: UniverseTemplate[] | null = null;
+  let universeError = '';
+  let ucat = 'paper';
   let galleryError = '';
   const name = h('input', { class: 'input', value: 'Untitled project' });
   const search = h('input', { class: 'input', placeholder: 'Search templates…' });
@@ -173,7 +179,7 @@ function newProjectDialog(initialTab: 'templates' | 'gallery' | 'url' = 'templat
   const render = () => {
     const f = search.value.toLowerCase();
     const tabs = h('div', { class: 'tabs' },
-      ...([['templates', `Templates (${Object.keys(TEMPLATES).length})`], ['gallery', gallery ? `GitHub gallery (${gallery.length})` : 'GitHub gallery'], ['url', 'From GitHub URL']] as const).map(([k, l]) =>
+      ...([['templates', `Templates (${Object.keys(TEMPLATES).length})`], ['universe', universe ? `Typst Universe (${universe.length})` : 'Typst Universe'], ['gallery', gallery ? `GitHub gallery (${gallery.length})` : 'GitHub gallery'], ['url', 'From GitHub URL']] as const).map(([k, l]) =>
         h('button', { class: tab === k ? 'active' : '', onclick: () => { tab = k; render(); } }, l)));
     let content: HTMLElement;
     if (tab === 'templates') {
@@ -186,6 +192,25 @@ function newProjectDialog(initialTab: 'templates' | 'gallery' | 'url' = 'templat
             h('div', { class: 'thumb' }, h('img', { src: templatePreview(k), alt: `Preview of ${k}`, loading: 'lazy', onerror: (e: Event) => ((e.target as HTMLElement).parentElement!.classList.add('none')) })),
             h('b', null, k), h('div', { class: 'small muted' }, t.description),
             h('div', { class: 'small', style: 'margin-top:4px;color:var(--fg-2)' }, t.category, t.engine ? ` · ${t.engine}` : '', t.assets ? ' · includes class files' : '')))));
+    } else if (tab === 'universe') {
+      if (!universe) {
+        if (!universeError) loadUniverse().then((u) => { universe = u; render(); }).catch((e) => { universeError = (e as Error).message; render(); });
+        content = h('div', { class: 'muted', style: 'padding:12px' }, universeError || 'Loading the Typst Universe index…');
+        body.replaceChildren(h('label', { class: 'field' }, h('span', null, 'Project name'), name), tabs, content, status);
+        return;
+      }
+      const cats = ['all', 'paper', 'thesis', 'report', 'presentation', 'cv', 'book', 'poster', 'office', 'layout'];
+      const list = universe.filter((u) => (ucat === 'all' || u.categories.includes(ucat)) && (u.name + u.description + u.keywords.join(' ') + u.disciplines.join(' ')).toLowerCase().includes(f));
+      content = h('div', null,
+        h('p', { class: 'small muted' }, 'Community Typst templates from ', h('a', { href: 'https://typst.app/universe', target: '_blank', rel: 'noopener' }, 'Typst Universe'), ', each under its own licence. The template is downloaded only when you pick it; its packages are fetched on first compile. Click to create.'),
+        h('div', { class: 'row', style: 'flex-wrap:wrap;margin-bottom:8px' }, ...cats.map((c) =>
+          h('button', { class: `btn ${c === ucat ? 'primary' : ''}`, style: 'padding:3px 10px;font-size:12px', onclick: () => { ucat = c; render(); } },
+            `${c[0].toUpperCase()}${c.slice(1)} (${c === 'all' ? universe!.length : universe!.filter((u) => u.categories.includes(c)).length})`))),
+        h('div', { class: 'template-grid' }, ...list.slice(0, 300).map((u) => h('div', { class: 'template-card', title: `${u.name} ${u.version} — click to create`, onclick: () => createFromUniverse(u) },
+          h('div', { class: 'thumb' }, h('img', { src: universeThumb(u), alt: `Preview of ${u.name}`, loading: 'lazy', onerror: (e: Event) => ((e.target as HTMLElement).parentElement!.classList.add('none')) })),
+          h('b', null, u.name), h('div', { class: 'small muted' }, u.description),
+          h('div', { class: 'small', style: 'margin-top:4px;color:var(--fg-2)' }, `${u.version} · ${u.license}`, ' · ', h('a', { href: universePage(u), target: '_blank', rel: 'noopener', onclick: (e: Event) => e.stopPropagation() }, 'details')))),
+          list.length > 300 ? h('p', { class: 'small muted' }, `Showing 300 of ${list.length}; refine the search.`) : ''));
     } else if (tab === 'gallery') {
       if (!gallery) {
         if (!galleryError) loadGallery().then((g) => { gallery = g; render(); }).catch((e) => { galleryError = (e as Error).message; render(); });
@@ -210,11 +235,18 @@ function newProjectDialog(initialTab: 'templates' | 'gallery' | 'url' = 'templat
     }
     body.replaceChildren(h('label', { class: 'field' }, h('span', null, 'Project name'), name), tabs, tab !== 'url' ? h('div', { style: 'margin-bottom:8px' }, search) : '', content, status);
   };
+  const createFromUniverse = async (u: UniverseTemplate) => {
+    try {
+      status.textContent = `Downloading ${u.name} ${u.version} from Typst Universe…`;
+      const { files, main } = await fetchUniverseTemplate(u);
+      await create(name.value && name.value !== 'Untitled project' ? name.value : u.name, files, { engine: 'typst', mainFile: main });
+    } catch (e) { status.textContent = (e as Error).message; }
+  };
   const createFromTemplate = async () => {
     const t = TEMPLATES[chosen];
     try {
       status.textContent = t.assets ? 'Copying class files…' : '';
-      await create(name.value || chosen, await withAssets(t), { engine: t.engine || 'pdflatex', mainFile: 'main.tex' });
+      await create(name.value || chosen, await withAssets(t), { engine: t.engine || 'pdflatex', mainFile: t.main || 'main.tex' });
     } catch (e) { status.textContent = (e as Error).message; }
   };
   search.oninput = () => { const pos = search.selectionStart; render(); search.focus(); search.setSelectionRange(pos, pos); };
@@ -341,7 +373,7 @@ const api: AgentApi = {
   async createProject({ name, template, files }) {
     const t = template ? TEMPLATES[template] : undefined;
     if (template && !t) throw new Error(`Unknown template. Available: ${Object.keys(TEMPLATES).join(', ')}`);
-    const p = await store.createProject(name, files || (t ? await withAssets(t) : TEMPLATES['Blank document'].files), { engine: t?.engine || 'pdflatex', ...(t ? { mainFile: 'main.tex' } : {}) });
+    const p = await store.createProject(name, files || (t ? await withAssets(t) : TEMPLATES['Blank document'].files), { engine: t?.engine || 'pdflatex', ...(t ? { mainFile: t.main || 'main.tex' } : {}) });
     return { id: p.id, name: p.name, mainFile: p.mainFile };
   },
   async openProject({ projectId }) {

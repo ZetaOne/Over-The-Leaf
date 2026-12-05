@@ -178,6 +178,39 @@ export class PdfView {
     }
   }
 
+  /** Text items of a page in top-left bp coordinates (used for Typst, which has no SyncTeX). */
+  private async items(pageNo: number) {
+    const slot = this.pages[pageNo - 1];
+    if (!slot?.page) return [];
+    const tc = await slot.page.getTextContent();
+    return tc.items.flatMap((it) => ('str' in it && it.str.trim() ? [{
+      str: it.str, x: it.transform[4], y: slot.height - it.transform[5] - (it.height || 10), w: it.width, h: it.height || 10,
+    }] : []));
+  }
+
+  /** The line of text nearest to a point (bp, top-left origin). */
+  async textAt(pageNo: number, x: number, y: number): Promise<string> {
+    const items = await this.items(pageNo);
+    if (!items.length) return '';
+    const dist = (i: (typeof items)[number]) => Math.abs(i.y + i.h / 2 - y) * 4 + (x < i.x ? i.x - x : x > i.x + i.w ? x - i.x - i.w : 0);
+    const best = items.reduce((a, b) => (dist(b) < dist(a) ? b : a));
+    return items.filter((i) => Math.abs(i.y - best.y) < best.h * 0.6).sort((a, b) => a.x - b.x).map((i) => i.str).join(' ');
+  }
+
+  /** Find a phrase in the PDF text; returns the matching item's rectangle. */
+  async findText(phrase: string): Promise<{ page: number; x: number; y: number; w: number; h: number } | null> {
+    const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const want = norm(phrase);
+    if (want.length < 3) return null;
+    for (let p = 1; p <= this.pages.length; p++) {
+      for (const it of await this.items(p)) {
+        const n = norm(it.str);
+        if (n.length >= 3 && (n.includes(want) || (want.includes(n) && n.length >= Math.min(12, want.length)))) return { page: p, x: it.x, y: it.y, w: it.w, h: it.h };
+      }
+    }
+    return null;
+  }
+
   /** Current page in view (1-based). */
   currentPage(): number {
     const mid = this.container.scrollTop + this.container.clientHeight / 2;

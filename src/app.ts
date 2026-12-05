@@ -81,9 +81,10 @@ export class App {
     }
     if (source !== 'editor' && path === this.current && typeof content !== 'string') this.showFile(path);
     if (isNew) this.renderTree();
-    if (path.endsWith('.tex')) this.renderOutlineSoon();
+    if (/\.(tex|typ)$/.test(path)) this.renderOutlineSoon();
     if (path === T.COMMENTS_PATH) { this.refreshCommentMarkers(); this.hooks.drawer?.(this.drawer); }
     this.scheduleAutoCompile();
+    this.scheduleTypstPreview();
   }
 
   async removeFile(path: string, source: Source) {
@@ -142,7 +143,7 @@ export class App {
     if (!this.files.size) this.files.set('main.tex', '');
     location.hash = `#/project/${id}`;
     this.buildWorkspace();
-    const first = this.files.has(p.mainFile) ? p.mainFile : [...this.files.keys()].find((f) => f.endsWith('.tex')) || [...this.files.keys()][0];
+    const first = this.files.has(p.mainFile) ? p.mainFile : [...this.files.keys()].find((f) => /\.(tex|typ)$/.test(f)) || [...this.files.keys()][0];
     for (const dir of new Set([...this.files.keys()].map((f) => f.split('/').slice(0, -1).join('/')).filter(Boolean))) {
       if (first?.startsWith(dir + '/')) this.expanded.add(dir);
     }
@@ -219,7 +220,7 @@ export class App {
   private updateEditorStatus = debounce(() => {
     if (!this.current || !this.edStatus) return;
     const content = this.files.get(this.current);
-    const wc = typeof content === 'string' && this.current.endsWith('.tex') ? T.wordCount(content) : null;
+    const wc = typeof content !== 'string' ? null : this.current.endsWith('.tex') ? T.wordCount(content) : this.current.endsWith('.typ') ? T.typstWordCount(content) : null;
     this.edStatus.replaceChildren(...[
       h('span', null, this.current),
       h('span', null, `Ln ${this.editor.cursorLine()}`),
@@ -233,8 +234,10 @@ export class App {
 
   // ================= compile =================
   private scheduleAutoCompile = debounce(() => {
-    if (settings.get().autoCompile && this.project) this.compile();
+    if (settings.get().autoCompile && this.project && !this.isTypst) this.compile();
   }, settings.get().autoCompileDelay);
+  // Typst compiles in milliseconds, so its preview follows typing live.
+  private scheduleTypstPreview = debounce(() => { if (this.project && this.isTypst && settings.get().typstLive) this.compile(); }, 250);
 
   async compile() {
     if (!this.project) return;
@@ -242,7 +245,7 @@ export class App {
     this.compiling = true;
     this.compileBtn.disabled = true;
     this.compileBtn.textContent = 'Compiling…';
-    const showProgress = !engineReady();
+    const showProgress = !this.isTypst && !engineReady();
     if (showProgress && !this.lastCompile) this.renderPdfEmpty('loading');
     const project = this.project;
     try {
@@ -257,7 +260,7 @@ export class App {
         await this.pdf.load(out.pdf);
         this.synctex = out.synctex ? await SyncTex.fromGzip(out.synctex) : null;
       } else if (!this.pdf.pageCount) this.renderPdfEmpty('failed');
-      this.setStatus(`${out.success ? 'Compiled' : 'Failed'} in ${(out.durationMs / 1000).toFixed(1)}s` + (errors ? ` · ${errors} error(s)` : '') + (warnings ? ` · ${warnings} warning(s)` : ''));
+      this.setStatus(`${out.success ? 'Compiled' : 'Failed'} in ${out.durationMs < 1000 ? `${Math.max(1, Math.round(out.durationMs))} ms` : `${(out.durationMs / 1000).toFixed(1)}s`}` + (errors ? ` · ${errors} error(s)` : '') + (warnings ? ` · ${warnings} warning(s)` : ''));
       this.diagBadge.textContent = String(errors || warnings || '');
       this.diagBadge.className = `badge ${errors ? '' : 'warn'} ${errors || warnings ? '' : 'hidden'}`;
       this.renderLogs();
@@ -285,14 +288,46 @@ export class App {
     this.editor.setDiagnostics(ds);
   }
 
-  syncToPdf() {
+  private get isTypst() { return !!this.project && (this.project.engine === 'typst' || this.project.mainFile.endsWith('.typ')); }
+
+  async syncToPdf() {
+    if (this.isTypst && this.current) {
+      // Typst has no SyncTeX: look for the words of the cursor line in the PDF text.
+      const line = this.editor.lineText(this.editor.cursorLine());
+      const plain = line.replace(/\$[^$]*\$/g, ' ').replace(/#[a-zA-Z.-]+(\([^)]*\))?/g, ' ').replace(/[*_=`@<>\[\]{}\\]/g, ' ').replace(/\s+/g, ' ').trim();
+      const words = plain.split(' ');
+      for (let n = Math.min(words.length, 6); n >= 2; n--) {
+        for (let i = 0; i + n <= words.length; i++) {
+          const r = await this.pdf.findText(words.slice(i, i + n).join(' '));
+          if (r) return this.pdf.highlight([r]);
+        }
+      }
+      return toast('No matching text in the PDF for this line', 'info');
+    }
     if (!this.synctex || !this.current) return toast('Compile first to enable SyncTeX', 'info');
     const rects = this.synctex.forward(this.current, this.editor.cursorLine());
     if (!rects.length) return toast('No matching location in the PDF', 'info');
     this.pdf.highlight(rects);
   }
 
-  private inverseSearch(page: number, x: number, y: number) {
+  private async inverseSearch(page: number, x: number, y: number) {
+    if (this.isTypst) {
+      // Find the clicked PDF line's text in the Typst sources.
+      const text = (await this.pdf.textAt(page, x, y)).replace(/\s+/g, ' ').trim();
+      const words = text.split(' ').filter((w) => w.length > 1);
+      const typ = [...this.files.entries()].filter(([p, c]) => p.endsWith('.typ') && typeof c === 'string') as [string, string][];
+      for (let n = Math.min(words.length, 5); n >= 1; n--) {
+        for (let i = 0; i + n <= words.length; i++) {
+          const phrase = words.slice(i, i + n).join(' ');
+          if (phrase.length < 4) continue;
+          for (const [p, c] of typ) {
+            const at = c.indexOf(phrase);
+            if (at >= 0) return this.openFile(p, c.slice(0, at).split('\n').length);
+          }
+        }
+      }
+      return toast('Could not locate this text in the sources', 'info');
+    }
     const loc = this.synctex?.inverse(page, x, y);
     if (!loc) return;
     if (!this.files.has(loc.file)) return toast(`Source ${loc.file} is not in the project`, 'info');
@@ -429,24 +464,27 @@ export class App {
     );
 
     const fmt = (label: string, title: string, fn: () => void, cls = '') => h('button', { class: `icon-btn fmt-btn ${cls}`, title, onclick: fn }, label);
+    // Same buttons for both languages: LaTeX markup in .tex files, Typst markup in .typ files.
+    const W = (tex: [string, string], typ: [string, string]) => () => (this.current?.endsWith('.typ') ? this.editor.wrap(...typ) : this.editor.wrap(...tex));
     const editorPane = h('div', { class: 'pane editor-pane' },
       h('div', { class: 'pane-head' },
-        fmt('B', 'Bold (Ctrl+B)', () => this.editor.wrap('\\textbf{', '}'), 'b'),
-        fmt('I', 'Italic (Ctrl+I)', () => this.editor.wrap('\\textit{', '}')),
-        fmt('T', 'Monospace', () => this.editor.wrap('\\texttt{', '}')),
+        fmt('B', 'Bold (Ctrl+B)', W(['\\textbf{', '}'], ['*', '*']), 'b'),
+        fmt('I', 'Italic (Ctrl+I)', W(['\\textit{', '}'], ['_', '_'])),
+        fmt('T', 'Monospace', W(['\\texttt{', '}'], ['`', '`'])),
         h('span', { class: 'vsep' }),
-        fmt('H§', 'Section', () => this.editor.wrap('\\section{', '}')),
-        fmt('H²', 'Subsection', () => this.editor.wrap('\\subsection{', '}')),
+        fmt('H§', 'Section', W(['\\section{', '}'], ['= ', ''])),
+        fmt('H²', 'Subsection', W(['\\subsection{', '}'], ['== ', ''])),
         h('span', { class: 'vsep' }),
-        fmt('∑', 'Inline maths', () => this.editor.wrap('$', '$')),
-        fmt('∫∫', 'Display maths', () => this.editor.wrap('\\begin{equation}\n  ', '\n\\end{equation}')),
+        fmt('∑', 'Inline maths', W(['$', '$'], ['$', '$'])),
+        fmt('∫∫', 'Display maths', W(['\\begin{equation}\n  ', '\n\\end{equation}'], ['$ ', ' $'])),
         fmt('Ω', 'Symbol palette', () => this.symbolPalette()),
         h('span', { class: 'vsep' }),
-        fmt('•≡', 'Bulleted list', () => this.editor.wrap('\\begin{itemize}\n  \\item ', '\n\\end{itemize}')),
-        fmt('1≡', 'Numbered list', () => this.editor.wrap('\\begin{enumerate}\n  \\item ', '\n\\end{enumerate}')),
+        fmt('•≡', 'Bulleted list', W(['\\begin{itemize}\n  \\item ', '\n\\end{itemize}'], ['- ', ''])),
+        fmt('1≡', 'Numbered list', W(['\\begin{enumerate}\n  \\item ', '\n\\end{enumerate}'], ['+ ', ''])),
         fmt('🖼', 'Insert figure', () => this.insertFigure()),
         fmt('▦', 'Insert table', () => this.insertTable()),
         fmt('🔗', 'Insert reference/citation', () => this.insertRef()),
+        fmt('⇆', 'Format Typst code (Shift+Alt+F)', () => (this.current?.endsWith('.typ') ? this.editor.formatTypst() : toast('Formatting is available for Typst (.typ) files', 'info'))),
         h('span', { class: 'vsep' }),
         fmt('💬', 'Comment on this line', () => this.commentOnLine()),
         fmt('🔍', 'Find & replace (Ctrl+F)', () => this.editor.search()),
@@ -490,6 +528,7 @@ export class App {
     });
     this.editor.onChange = (path, content) => { this.setFile(path, content, 'editor'); this.updateEditorStatus(); };
     this.editor.onCursor = () => { this.updateEditorStatus(); this.highlightOutline(); };
+    this.editor.onNotice = (msg) => toast(msg, 'info');
     this.pdf = new PdfView(this.pdfEl);
     this.pdfEl.classList.add('pdf-scroll');
     this.pdf.onInverseSearch = (p, x, y) => this.inverseSearch(p, x, y);
@@ -643,7 +682,7 @@ export class App {
 
   private treeMenu(anchor: HTMLElement, path: string, isDir: boolean) {
     menu(anchor, [
-      ...(isDir ? [] : [{ label: 'Set as main document', disabled: !path.endsWith('.tex'), onClick: () => { this.updateProject({ mainFile: path }); this.renderTree(); this.renderOutline(); } }]),
+      ...(isDir ? [] : [{ label: 'Set as main document', disabled: !/\.(tex|typ)$/.test(path), onClick: () => { this.updateProject({ mainFile: path, ...(path.endsWith('.typ') ? { engine: 'typst' as const } : this.project!.engine === 'typst' ? { engine: 'pdflatex' as const } : {}) }); this.renderTree(); this.renderOutline(); this.compile(); } }]),
       { label: 'Rename / move…', onClick: async () => { const to = await promptDialog('Rename', 'New path', path); if (to && to !== path) this.renamePath(path, to.replace(/^\/+/, '')); } },
       ...(isDir ? [{ label: 'New file here…', onClick: () => this.newFileDialog(path + '/') }] : [{ label: 'Download', onClick: () => download(path.split('/').pop()!, this.files.get(path) as BlobPart) }]),
       '-',
@@ -759,7 +798,9 @@ export class App {
       h('label', { class: 'field' }, h('span', null, 'Label'), label),
       h('label', { class: 'field' }, h('span', null, 'Width'), width)), [
       { label: 'Cancel' },
-      { label: 'Insert', primary: true, onClick: () => this.editor.insert(`\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=${width.value}]{${sel.value || 'example-image'}}\n  \\caption{${cap.value}}\n  \\label{${label.value}}\n\\end{figure}\n`) },
+      { label: 'Insert', primary: true, onClick: () => this.editor.insert(this.current?.endsWith('.typ')
+        ? `#figure(\n  image("${sel.value || 'figure.png'}", width: ${/^[\d.]+\\(line|text)width$/.test(width.value) ? `${Math.round(parseFloat(width.value) * 100) || 80}%` : '80%'}),\n  caption: [${cap.value}],\n) <${label.value.replace(/[^\w:.-]/g, '-')}>\n`
+        : `\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=${width.value}]{${sel.value || 'example-image'}}\n  \\caption{${cap.value}}\n  \\label{${label.value}}\n\\end{figure}\n`) },
     ]);
   }
 
@@ -773,6 +814,11 @@ export class App {
         const line = (cells: string[]) => '    ' + cells.join(' & ') + ' \\\\';
         const body = [line(Array.from({ length: c }, (_, i) => `Header ${i + 1}`)), '    \\hline',
           ...Array.from({ length: r - 1 }, (_, ri) => line(Array.from({ length: c }, (_, ci) => `Cell ${ri + 1}.${ci + 1}`)))];
+        if (this.current?.endsWith('.typ')) {
+          const cells = [...Array.from({ length: c }, (_, i) => `[*Header ${i + 1}*]`), ...Array.from({ length: (r - 1) * c }, (_, i) => `[Cell ${Math.floor(i / c) + 1}.${(i % c) + 1}]`)];
+          this.editor.insert(`#figure(\n  table(\n    columns: ${c},\n    ${cells.join(', ')},\n  ),\n  caption: [Caption],\n) <tab:my-table>\n`);
+          return;
+        }
         this.editor.insert(`\\begin{table}[htbp]\n  \\centering\n  \\begin{tabular}{${'l'.repeat(c)}}\n    \\hline\n${body.join('\n')}\n    \\hline\n  \\end{tabular}\n  \\caption{Caption}\n  \\label{tab:my-table}\n\\end{table}\n`);
       } },
     ]);
@@ -786,8 +832,8 @@ export class App {
     const render = () => {
       const f = q.value.toLowerCase();
       list.replaceChildren(
-        ...ls.filter((l) => l.toLowerCase().includes(f)).map((l) => h('div', { class: 'list-item', onclick: () => { this.editor.insert(`\\ref{${l}}`); m.close(); } }, '🏷 ', l)),
-        ...keys.filter((k) => (k.key + (k.info || '')).toLowerCase().includes(f)).map((k) => h('div', { class: 'list-item', onclick: () => { this.editor.insert(`\\cite{${k.key}}`); m.close(); } }, '📚 ', k.key, h('div', { class: 'meta' }, k.info || ''))));
+        ...ls.filter((l) => l.toLowerCase().includes(f)).map((l) => h('div', { class: 'list-item', onclick: () => { this.editor.insert(this.current?.endsWith('.typ') ? `@${l}` : `\\ref{${l}}`); m.close(); } }, '🏷 ', l)),
+        ...keys.filter((k) => (k.key + (k.info || '')).toLowerCase().includes(f)).map((k) => h('div', { class: 'list-item', onclick: () => { this.editor.insert(this.current?.endsWith('.typ') ? `@${k.key}` : `\\cite{${k.key}}`); m.close(); } }, '📚 ', k.key, h('div', { class: 'meta' }, k.info || ''))));
       if (!list.children.length) list.append(h('div', { class: 'muted', style: 'padding:10px' }, 'No labels or bibliography entries found.'));
     };
     q.oninput = render;
@@ -805,6 +851,27 @@ export class App {
   }
 
   // ---------- menus ----------
+  /** Add a .typ copy of every .tex file (LaTeX sources are kept) and switch the project to Typst. */
+  private async convertToTypst() {
+    if (!this.project) return;
+    const { latexToTypst } = await import('./tex-to-typst');
+    const bibs = [...this.files.keys()].filter((p) => p.endsWith('.bib'));
+    const tex = [...this.files.entries()].filter(([p, c]) => p.endsWith('.tex') && typeof c === 'string') as [string, string][];
+    if (!tex.length) return toast('No .tex files to convert', 'info');
+    for (const [p, c] of tex) {
+      const target = p.replace(/\.tex$/, '.typ');
+      const out = latexToTypst(c, { bib: bibs, files: [...this.files.keys()] });
+      // Only the main file gets the page/text setup; included files are plain content.
+      this.setFile(target, p === this.project.mainFile ? out : out.split('\n').filter((l) => !/^#set |^\/\/ (Converted|unrecognised)/.test(l)).join('\n').trim() + '\n', 'ui');
+    }
+    const main = this.project.mainFile.replace(/\.tex$/, '.typ');
+    await this.updateProject({ mainFile: main, engine: 'typst' });
+    this.renderTree();
+    this.openFile(main);
+    toast(`Converted ${tex.length} file(s) to Typst. Your .tex files are unchanged; set one as main to switch back.`, 'success');
+    this.compile();
+  }
+
   private compileMenu(anchor: HTMLElement) {
     const s = settings.get();
     const p = this.project!;
@@ -812,12 +879,16 @@ export class App {
       { label: 'pdfLaTeX', checked: p.engine === 'pdflatex', onClick: () => { this.updateProject({ engine: 'pdflatex' }); this.compile(); } },
       { label: 'XeLaTeX', checked: p.engine === 'xelatex', onClick: () => { this.updateProject({ engine: 'xelatex' }); this.compile(); } },
       { label: 'LuaLaTeX', checked: p.engine === 'lualatex', onClick: () => { this.updateProject({ engine: 'lualatex' }); this.compile(); } },
+      { label: 'Typst', checked: p.engine === 'typst', disabled: !p.mainFile.endsWith('.typ'), onClick: () => { this.updateProject({ engine: 'typst' }); this.compile(); } },
+      { label: 'Convert this project to Typst…', disabled: this.isTypst, onClick: () => this.convertToTypst() },
       '-',
-      { label: 'Auto-compile while typing', checked: s.autoCompile, onClick: () => settings.set({ autoCompile: !s.autoCompile }) },
+      this.isTypst
+        ? { label: 'Live preview while typing (Typst)', checked: s.typstLive, onClick: () => settings.set({ typstLive: !s.typstLive }) }
+        : { label: 'Auto-compile while typing', checked: s.autoCompile, onClick: () => settings.set({ autoCompile: !s.autoCompile }) },
       { label: 'Draft mode (faster, no images)', checked: s.draftMode, onClick: () => { settings.set({ draftMode: !s.draftMode }); this.compile(); } },
       '-',
       { label: `Main document: ${p.mainFile}`, onClick: async () => {
-        const choices = [...this.files.keys()].filter((f) => f.endsWith('.tex'));
+        const choices = [...this.files.keys()].filter((f) => /\.(tex|typ)$/.test(f));
         const v = await promptDialog('Main document', `One of: ${choices.join(', ')}`, p.mainFile);
         if (v && this.files.has(v)) { this.updateProject({ mainFile: v }); this.renderTree(); this.compile(); }
       } },
@@ -847,7 +918,7 @@ export class App {
 
   private wordCountDialog() {
     const files = this.fileRecord();
-    const rows = Object.entries(files).filter(([p, c]) => p.endsWith('.tex') && typeof c === 'string').map(([p, c]) => [p, T.wordCount(c as string)] as const);
+    const rows = Object.entries(files).filter(([p, c]) => /\.(tex|typ)$/.test(p) && typeof c === 'string').map(([p, c]) => [p, p.endsWith('.typ') ? T.typstWordCount(c as string) : T.wordCount(c as string)] as const);
     const total = rows.reduce((a, [, w]) => ({ words: a.words + w.words, headers: a.headers + w.headers, math: a.math + w.math }), { words: 0, headers: 0, math: 0 });
     modal('Word count', h('div', null,
       h('p', null, h('b', null, `${total.words} words`), ` · ${total.headers} headings · ${total.math} maths blocks`),
@@ -872,6 +943,7 @@ function diagRow(d: Diagnostic, onClick: () => void) {
 
 function fileIcon(p: string) {
   if (p.endsWith('.tex')) return '𝑇';
+  if (p.endsWith('.typ')) return '𝘵';
   if (p.endsWith('.bib')) return '📚';
   if (/\.(png|jpe?g|gif|svg|webp|eps)$/i.test(p)) return '🖼';
   if (p.endsWith('.pdf')) return '📕';

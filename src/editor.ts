@@ -9,6 +9,7 @@ import {
   foldService, indentOnInput,
 } from '@codemirror/language';
 import { stex } from '@codemirror/legacy-modes/mode/stex';
+import { typst_lezer } from 'codemirror-lang-typst/lezer';
 import { searchKeymap, highlightSelectionMatches, openSearchPanel } from '@codemirror/search';
 import {
   autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, snippetCompletion,
@@ -27,6 +28,8 @@ import { COMMANDS, ENVIRONMENTS, PACKAGES } from './latex-data';
 
 // ---------- languages ----------
 const latexLang = StreamLanguage.define(stex);
+let typstSupport: ReturnType<typeof typst_lezer> | null = null;
+const typstLang = () => (typstSupport ??= typst_lezer());
 
 const bibtexLang = StreamLanguage.define<{ inEntry: boolean }>({
   name: 'bibtex',
@@ -227,9 +230,10 @@ export class Editor {
       keymap.of([
         ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap,
         ...completionKeymap, indentWithTab,
-        { key: 'Mod-b', run: (v) => wrapSelection(v, '\\textbf{', '}') },
-        { key: 'Mod-i', run: (v) => wrapSelection(v, '\\textit{', '}') },
+        { key: 'Mod-b', run: (v) => (this.isTypst ? wrapSelection(v, '*', '*') : wrapSelection(v, '\\textbf{', '}')) },
+        { key: 'Mod-i', run: (v) => (this.isTypst ? wrapSelection(v, '_', '_') : wrapSelection(v, '\\textit{', '}')) },
         { key: 'Mod-/', run: toggleComment },
+        { key: 'Shift-Alt-f', run: () => { if (!this.isTypst) return false; this.formatTypst(); return true; } },
       ]),
       this.comp.lang.of(latexLang),
       this.comp.wrap.of(s.lineWrap ? EditorView.lineWrapping : []),
@@ -238,12 +242,36 @@ export class Editor {
       this.comp.readonly.of(EditorState.readOnly.of(readOnly)),
       this.comp.collab.of(collab || []),
       baseTheme,
+      // In Typst files, pasted LaTeX maths ($..$, \[..\], \(..\), equation/align) becomes Typst maths.
+      EditorView.domEventHandlers({
+        paste: (e, view) => {
+          if (!this.isTypst) return false;
+          const text = e.clipboardData?.getData('text/plain') || '';
+          const m = /^\s*(?:\$\$([\s\S]+)\$\$|\$([^$]+)\$|\\\[([\s\S]+)\\\]|\\\(([\s\S]+)\\\)|\\begin\{(?:equation|align|gather)\*?\}([\s\S]+)\\end\{(?:equation|align|gather)\*?\})\s*$/.exec(text);
+          if (!m || !/\\[a-zA-Z]+|[\^_]/.test(text)) return false;
+          e.preventDefault();
+          const display = !m[2] && !m[4];
+          import('./tex-to-typst').then(({ mathToTypst }) => {
+            const body = mathToTypst((m[1] || m[2] || m[3] || m[4] || m[5]).replace(/\\label\{[^}]*\}/g, ''));
+            const ins = display ? `$ ${body} $` : `$${body}$`;
+            view.dispatch(view.state.replaceSelection(ins));
+            this.onNotice?.('Pasted LaTeX maths was converted to Typst (Ctrl+Z to undo)');
+          });
+          return true;
+        },
+      }),
       EditorView.updateListener.of((u) => {
         if (!this.path) return;
         if (u.docChanged) this.onChange(this.path, u.state.doc.toString());
         if (u.selectionSet || u.docChanged) this.onCursor(this.path, u.state.doc.lineAt(u.state.selection.main.head).number);
       }),
     ];
+  }
+
+  /** Typst brings its own completion sources (functions, symbols, math); LaTeX uses ours. */
+  private acFor(s: Settings, typ = this.isTypst): Extension {
+    if (!s.autocomplete) return [];
+    return typ ? autocompletion({ activateOnTyping: true }) : autocompletion({ override: [latexCompletions(this.sources)], activateOnTyping: true });
   }
 
   private keymapFor(s: Settings): Extension {
@@ -257,7 +285,7 @@ export class Editor {
     if (changed.includes('lineWrap')) effects.push(this.comp.wrap.reconfigure(s.lineWrap ? EditorView.lineWrapping : []));
     if (changed.includes('fontSize') || changed.includes('fontFamily')) effects.push(this.comp.font.reconfigure(fontTheme(s)));
     if (changed.includes('spellcheck')) effects.push(this.comp.spell.reconfigure(EditorView.contentAttributes.of({ spellcheck: String(s.spellcheck) })));
-    if (changed.includes('autocomplete')) effects.push(this.comp.ac.reconfigure(s.autocomplete ? autocompletion({ override: [latexCompletions(this.sources)] }) : []));
+    if (changed.includes('autocomplete')) effects.push(this.comp.ac.reconfigure(this.acFor(s)));
     if (changed.includes('closeBrackets')) effects.push(this.comp.brackets.reconfigure(s.closeBrackets ? closeBrackets() : []));
     if (changed.includes('lineNumbers')) effects.push(this.comp.numbers.reconfigure(s.lineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : []));
     if (effects.length) this.view.dispatch({ effects });
@@ -277,7 +305,12 @@ export class Editor {
         : EditorState.create({ doc: content, extensions: this.extensions(!!opts.readOnly) });
     }
     this.view.setState(state);
-    this.view.dispatch({ effects: this.comp.lang.reconfigure(path.endsWith('.bib') ? bibtexLang : /\.(tex|sty|cls|ltx|dtx|bbl|def)$/.test(path) ? latexLang : []) });
+    const typ = path.endsWith('.typ');
+    const s = settings.get();
+    this.view.dispatch({ effects: [
+      this.comp.lang.reconfigure(typ ? typstLang() : path.endsWith('.bib') ? bibtexLang : /\.(tex|sty|cls|ltx|dtx|bbl|def)$/.test(path) ? latexLang : []),
+      this.comp.ac.reconfigure(this.acFor(s, typ)),
+    ] });
     this.path = path;
   }
 
@@ -309,6 +342,24 @@ export class Editor {
   }
 
   cursorLine() { return this.view.state.doc.lineAt(this.view.state.selection.main.head).number; }
+  lineText(n: number) { const d = this.view.state.doc; return n >= 1 && n <= d.lines ? d.line(n).text : ''; }
+  get isTypst() { return !!this.path?.endsWith('.typ'); }
+  onNotice?: (msg: string) => void;
+
+  /** Format the current Typst file with typstyle (Shift+Alt+F). */
+  async formatTypst() {
+    if (!this.isTypst) return;
+    const path = this.path;
+    const before = this.view.state.doc.toString();
+    try {
+      const { formatTypst } = await import('./typst-format');
+      const after = await formatTypst(before);
+      if (this.path === path && this.view.state.doc.toString() === before && after !== before) this.replaceContent(after);
+      this.onNotice?.(after === before ? 'Already formatted' : 'Formatted with typstyle');
+    } catch (e) {
+      this.onNotice?.(`Could not format: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
 
   selectionText() { const r = this.view.state.selection.main; return this.view.state.sliceDoc(r.from, r.to); }
 

@@ -75,7 +75,7 @@ export const uid = () =>
 
 // ---------- text / binary detection ----------
 const TEXT_EXT = new Set([
-  'tex', 'bib', 'cls', 'sty', 'bst', 'bbx', 'cbx', 'lbx', 'dtx', 'ins', 'ltx', 'def', 'cfg', 'clo', 'fd',
+  'tex', 'typ', 'bib', 'cls', 'sty', 'bst', 'bbx', 'cbx', 'lbx', 'dtx', 'ins', 'ltx', 'def', 'cfg', 'clo', 'fd',
   'txt', 'md', 'markdown', 'json', 'yml', 'yaml', 'toml', 'csv', 'tsv', 'dat', 'xml', 'svg', 'html', 'css',
   'js', 'ts', 'py', 'r', 'm', 'jl', 'lua', 'sh', 'tikz', 'pgf', 'asy', 'gnuplot', 'gp', 'latexmkrc', 'gitignore',
   'bbl', 'aux', 'log', 'ist', 'glo', 'nlo', 'idx', 'rnw', 'rtex', 'lco', 'cbx', 'mkii', 'mkiv', 'org', 'rst',
@@ -121,7 +121,8 @@ export async function createProject(
   const mainFile =
     opts.mainFile ||
     (Object.keys(files).includes('main.tex') ? 'main.tex' : guessMainFile(files) || 'main.tex');
-  const p: Project = { id: uid(), name, created: now, updated: now, mainFile, engine: 'pdflatex', ...opts };
+  const p: Project = { id: uid(), name, created: now, updated: now, mainFile, engine: mainFile.endsWith('.typ') ? 'typst' : 'pdflatex', ...opts };
+  if (mainFile.endsWith('.typ')) p.engine = 'typst';
   await saveProject(p);
   const t = await tx('files', 'readwrite');
   const store = t.objectStore('files');
@@ -136,7 +137,10 @@ export function guessMainFile(files: Record<string, FileContent>): string | unde
   const tex = Object.entries(files).filter(([p]) => p.endsWith('.tex'));
   const withDoc = tex.filter(([, c]) => typeof c === 'string' && /\\documentclass/.test(c));
   const pick = withDoc.sort((a, b) => a[0].split('/').length - b[0].split('/').length)[0] || tex[0];
-  return pick?.[0];
+  if (pick) return pick[0];
+  // Typst project: prefer main.typ, then the shallowest .typ file.
+  const typ = Object.keys(files).filter((p) => p.endsWith('.typ')).sort((a, b) => a.split('/').length - b.split('/').length || (b.endsWith('main.typ') ? 1 : 0) - (a.endsWith('main.typ') ? 1 : 0));
+  return typ[0];
 }
 
 export async function deleteProject(id: string): Promise<void> {
@@ -268,6 +272,7 @@ export interface Settings {
   lineWrap: boolean;
   spellcheck: boolean;
   autoCompile: boolean;
+  typstLive: boolean;
   autoCompileDelay: number;
   pdfDark: boolean;
   autocomplete: boolean;
@@ -295,6 +300,7 @@ const DEFAULTS: Settings = {
   lineWrap: true,
   spellcheck: true,
   autoCompile: false,
+  typstLive: true,
   autoCompileDelay: 1500,
   pdfDark: false,
   autocomplete: true,

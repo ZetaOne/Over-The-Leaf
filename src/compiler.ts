@@ -117,6 +117,11 @@ function detectBib(files: Record<string, FileContent>) {
 }
 
 export function compile(req: CompileRequest, onStatus: Status = () => {}): Promise<CompileOutput> {
+  // Typst documents go to the Typst worker (loaded on first use); it is fast and independent of TeX.
+  if (req.engine === 'typst' || req.mainFile.endsWith('.typ')) {
+    onStatus('Compiling with Typst…');
+    return import('./typst').then((m) => m.compileTypst(req.files, req.mainFile));
+  }
   // Serialize compiles: the engine handles one job at a time.
   const job = queue.then(() => doCompile(req, onStatus));
   queue = job.catch(() => {});

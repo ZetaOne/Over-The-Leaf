@@ -10,13 +10,26 @@ export function outline(files: Record<string, FileContent>, mainFile: string): O
   const out: OutlineItem[] = [];
   const visited = new Set<string>();
   const resolve = (name: string) => {
-    for (const c of [name, name + '.tex']) if (typeof files[c] === 'string') return c;
+    for (const c of [name, name + '.tex', name.replace(/^\.?\//, '')]) if (typeof files[c] === 'string') return c;
     return null;
   };
   const walk = (file: string, depth: number) => {
     if (visited.has(file) || depth > 20) return;
     visited.add(file);
     const lines = (files[file] as string).split('\n');
+    if (file.endsWith('.typ')) {
+      // Typst: "= Heading" (level = number of =), and #include "file.typ".
+      let raw = false;
+      lines.forEach((l, i) => {
+        if (/^\s*```/.test(l)) raw = !raw;
+        if (raw) return;
+        const hd = /^\s*(=+)\s+(.+?)\s*(<[^>]+>)?\s*$/.exec(l);
+        if (hd) out.push({ level: Math.min(hd[1].length + 1, 5), title: hd[2].replace(/[*_`]/g, ''), file, line: i + 1 });
+        const inc = /#include\s+"([^"]+)"/.exec(l);
+        if (inc) { const r = resolve(inc[1]); if (r) walk(r, depth + 1); }
+      });
+      return;
+    }
     lines.forEach((raw, i) => {
       const line = raw.replace(/(^|[^\\])%.*$/, '$1');
       const sec = /\\(part|chapter|section|subsection|subsubsection|paragraph|frametitle)\*?\s*(?:\[[^\]]*\])?\s*\{((?:[^{}]|\{[^{}]*\})*)\}/.exec(line);
@@ -27,15 +40,16 @@ export function outline(files: Record<string, FileContent>, mainFile: string): O
     });
   };
   if (typeof files[mainFile] === 'string') walk(mainFile, 0);
-  else for (const f of Object.keys(files)) if (f.endsWith('.tex')) walk(f, 0);
+  else for (const f of Object.keys(files)) if (/\.(tex|typ)$/.test(f)) walk(f, 0);
   return out;
 }
 
 export function labels(files: Record<string, FileContent>): string[] {
   const s = new Set<string>();
   for (const [p, c] of Object.entries(files)) {
-    if (typeof c !== 'string' || !p.endsWith('.tex')) continue;
-    for (const m of c.matchAll(/\\label\{([^}]+)\}/g)) s.add(m[1]);
+    if (typeof c !== 'string') continue;
+    if (p.endsWith('.tex')) for (const m of c.matchAll(/\\label\{([^}]+)\}/g)) s.add(m[1]);
+    if (p.endsWith('.typ')) for (const m of c.matchAll(/(?<![<\w])<([\w:.-]+)>(?!>)/g)) s.add(m[1]);
   }
   return [...s].sort();
 }
@@ -59,6 +73,14 @@ export function citeKeys(files: Record<string, FileContent>): { key: string; inf
 }
 
 /** Approximate word count in the spirit of texcount. */
+/** Word count for Typst: drop comments, maths, code (#...) and markup, then count as text. */
+export function typstWordCount(src: string) {
+  const text = src.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/.*$/gm, ' ').replace(/\$[^$]*\$/g, ' ')
+    .replace(/^\s*#(set|show|let|import|include)\b.*$/gm, ' ').replace(/#[a-zA-Z][\w.-]*(\([^()]*\))?/g, ' ')
+    .replace(/<[\w:.-]+>|@[\w:.-]+/g, ' ').replace(/[*_=`\[\]]/g, ' ');
+  return wordCount(text);
+}
+
 export function wordCount(src: string) {
   let body = src;
   const b = body.indexOf('\\begin{document}');
