@@ -5,6 +5,7 @@ import { applyTheme, THEMES } from './themes';
 import { App, leafLogo, githubMark } from './app';
 import { installDialogs, githubLoginDialog, repoPicker, settingsDialog, restoreSnapshot } from './dialogs';
 import { TEMPLATES, TEMPLATE_CATEGORIES, loadGallery, withAssets, templatePreview, type GalleryEntry } from './templates';
+import { loadLibrary, libraryThumb, fetchLibraryTemplate, type LibraryTemplate } from './library';
 import { loadUniverse, fetchUniverseTemplate, universeThumb, universePage, type UniverseTemplate } from './universe';
 import * as gh from './github';
 import { exposeApi, AgentBridge, type AgentApi } from './agent';
@@ -87,6 +88,7 @@ async function showDashboard() {
           action('⎇', 'From GitHub', 'Import a repo or URL', () => importFromGithub()),
           action('⤒', 'Upload .zip', 'Open an existing project', () => importZip()))),
       h('div', { class: 'section-head' }, h('h2', null, 'Start from a template'), h('span', { class: 'grow' }),
+        settings.get().libraryRepo.trim() ? h('button', { class: 'link-btn', onclick: () => newProjectDialog('library') }, 'My library →') : '',
         h('button', { class: 'link-btn', onclick: () => newProjectDialog('universe') }, 'Typst Universe →'),
         h('button', { class: 'link-btn', onclick: () => newProjectDialog('gallery') }, 'GitHub gallery →')),
       featured,
@@ -146,7 +148,7 @@ function commandPalette(projects: Project[]) {
   input.focus();
 }
 
-function newProjectDialog(initialTab: 'templates' | 'universe' | 'gallery' | 'url' = 'templates', preselect?: string) {
+function newProjectDialog(initialTab: 'templates' | 'library' | 'universe' | 'gallery' | 'url' = 'templates', preselect?: string) {
   let tab = initialTab;
   let chosen = preselect && TEMPLATES[preselect] ? preselect : 'Article';
   let cat = 'All';
@@ -155,6 +157,11 @@ function newProjectDialog(initialTab: 'templates' | 'universe' | 'gallery' | 'ur
   let universeError = '';
   let ucat = 'paper';
   let galleryError = '';
+  let library: LibraryTemplate[] | null = null;
+  let libraryError = '';
+  let lcat = 'All';
+  let showBroken = false;
+  const libRepo = settings.get().libraryRepo.trim();
   const name = h('input', { class: 'input', value: 'Untitled project' });
   const search = h('input', { class: 'input', placeholder: 'Search templates…' });
   const status = h('div', { class: 'small muted', style: 'min-height:18px;margin-top:6px' });
@@ -179,7 +186,7 @@ function newProjectDialog(initialTab: 'templates' | 'universe' | 'gallery' | 'ur
   const render = () => {
     const f = search.value.toLowerCase();
     const tabs = h('div', { class: 'tabs' },
-      ...([['templates', `Templates (${Object.keys(TEMPLATES).length})`], ['universe', universe ? `Typst Universe (${universe.length})` : 'Typst Universe'], ['gallery', gallery ? `GitHub gallery (${gallery.length})` : 'GitHub gallery'], ['url', 'From GitHub URL']] as const).map(([k, l]) =>
+      ...([['templates', `Templates (${Object.keys(TEMPLATES).length})`], ...(libRepo ? [['library', library ? `My library (${library.filter((t) => t.compiles !== false).length})` : 'My library']] as const : []), ['universe', universe ? `Typst Universe (${universe.length})` : 'Typst Universe'], ['gallery', gallery ? `GitHub gallery (${gallery.length})` : 'GitHub gallery'], ['url', 'From GitHub URL']] as const).map(([k, l]) =>
         h('button', { class: tab === k ? 'active' : '', onclick: () => { tab = k; render(); } }, l)));
     let content: HTMLElement;
     if (tab === 'templates') {
@@ -192,6 +199,39 @@ function newProjectDialog(initialTab: 'templates' | 'universe' | 'gallery' | 'ur
             h('div', { class: 'thumb' }, h('img', { src: templatePreview(k), alt: `Preview of ${k}`, loading: 'lazy', onerror: (e: Event) => ((e.target as HTMLElement).parentElement!.classList.add('none')) })),
             h('b', null, k), h('div', { class: 'small muted' }, t.description),
             h('div', { class: 'small', style: 'margin-top:4px;color:var(--fg-2)' }, t.category, t.engine ? ` · ${t.engine}` : '', t.assets ? ' · includes class files' : '')))));
+    } else if (tab === 'library') {
+      if (!library) {
+        if (!libraryError) loadLibrary(libRepo).then((l) => { library = l; render(); }).catch((e) => { libraryError = (e as Error).message; render(); });
+        content = h('div', { class: 'muted', style: 'padding:12px' }, libraryError ? `Could not load ${libRepo}: ${libraryError}` : `Loading ${libRepo}…`);
+        body.replaceChildren(h('label', { class: 'field' }, h('span', null, 'Project name'), name), tabs, h('div', { style: 'margin-bottom:8px' }, search), content, status);
+        return;
+      }
+      const usable = library.filter((t) => showBroken || t.compiles !== false);
+      const cats = ['All', ...[...new Set(usable.map((t) => t.category))].sort()];
+      const list = usable.filter((t) => (lcat === 'All' || t.category === lcat) && (t.title + t.id + t.category + (t.origin || '')).toLowerCase().includes(f));
+      const broken = library.length - library.filter((t) => t.compiles !== false).length;
+      // Previews come from the (possibly private) repo with the token, so load them as cards scroll into view.
+      const io = new IntersectionObserver((es) => es.forEach((e) => {
+        if (!e.isIntersecting) return;
+        io.unobserve(e.target);
+        const img = e.target as HTMLImageElement, t = library!.find((x) => x.id === img.dataset.id)!;
+        libraryThumb(libRepo, t).then((u) => (img.src = u)).catch(() => img.parentElement!.classList.add('none'));
+      }), { rootMargin: '200px' });
+      content = h('div', null,
+        h('p', { class: 'small muted' }, 'Your template collection from ', h('a', { href: `https://github.com/${libRepo}`, target: '_blank', rel: 'noopener' }, libRepo), '. Each template keeps its own licence (shown on the card). Click to create.',
+          broken ? [' ', h('label', { style: 'white-space:nowrap' }, h('input', { type: 'checkbox', checked: showBroken, onchange: () => { showBroken = !showBroken; lcat = 'All'; render(); } }), ` show ${broken} that don't compile in the browser yet`)] : ''),
+        h('div', { class: 'row', style: 'flex-wrap:wrap;margin-bottom:8px' }, ...cats.map((c) =>
+          h('button', { class: `btn ${c === lcat ? 'primary' : ''}`, style: 'padding:3px 10px;font-size:12px', onclick: () => { lcat = c; render(); } },
+            `${c} (${c === 'All' ? usable.length : usable.filter((t) => t.category === c).length})`))),
+        h('div', { class: 'template-grid' }, ...list.map((t) => {
+          const img = h('img', { alt: `Preview of ${t.title}`, 'data-id': t.id }) as HTMLImageElement;
+          if (t.preview) io.observe(img);
+          return h('div', { class: 'template-card', title: `${t.title} — click to create`, onclick: () => createFromLibrary(t) },
+            h('div', { class: `thumb ${t.preview ? '' : 'none'}` }, img),
+            h('b', null, t.title), t.compiles === false ? h('span', { class: 'tag' }, 'needs work') : '',
+            h('div', { class: 'small muted' }, `${t.category} · ${t.engine}`),
+            h('div', { class: 'small', style: 'margin-top:4px;color:var(--fg-2)' }, t.license, t.source ? [' · ', h('a', { href: t.source, target: '_blank', rel: 'noopener', onclick: (e: Event) => e.stopPropagation() }, 'source')] : ''));
+        })));
     } else if (tab === 'universe') {
       if (!universe) {
         if (!universeError) loadUniverse().then((u) => { universe = u; render(); }).catch((e) => { universeError = (e as Error).message; render(); });
@@ -234,6 +274,13 @@ function newProjectDialog(initialTab: 'templates' | 'universe' | 'gallery' | 'ur
         h('div', { class: 'row' }, url, h('button', { class: 'btn primary', onclick: go }, 'Import')));
     }
     body.replaceChildren(h('label', { class: 'field' }, h('span', null, 'Project name'), name), tabs, tab !== 'url' ? h('div', { style: 'margin-bottom:8px' }, search) : '', content, status);
+  };
+  const createFromLibrary = async (t: LibraryTemplate) => {
+    try {
+      status.textContent = `Downloading ${t.title}…`;
+      const files = await fetchLibraryTemplate(libRepo, t, (d, n) => (status.textContent = `Downloading ${t.title}: ${d}/${n} files…`));
+      await create(name.value && name.value !== 'Untitled project' ? name.value : t.title, files, { engine: (t.engine as Project['engine']) || 'pdflatex', mainFile: t.main });
+    } catch (e) { status.textContent = (e as Error).message; }
   };
   const createFromUniverse = async (u: UniverseTemplate) => {
     try {

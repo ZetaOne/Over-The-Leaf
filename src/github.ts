@@ -35,6 +35,17 @@ async function gh<T>(path: string, init: RequestInit = {}): Promise<T> {
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
+/** Raw bytes of one file in a repository (works for private repos with the signed-in token). */
+export async function fetchRawFile(owner: string, repo: string, path: string, ref?: string): Promise<Uint8Array> {
+  const token = settings.get().githubToken;
+  const q = ref ? `?ref=${encodeURIComponent(ref)}` : '';
+  const res = await fetch(`${API}/repos/${owner}/${repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}${q}`, {
+    headers: { Accept: 'application/vnd.github.raw', ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-GitHub-Api-Version': '2022-11-28' },
+  });
+  if (!res.ok) throw Object.assign(new Error(`GitHub ${res.status}: ${path}${res.status === 404 && !token ? ' (private repositories need GitHub sign-in)' : ''}`), { status: res.status });
+  return new Uint8Array(await res.arrayBuffer());
+}
+
 export const isSignedIn = () => !!settings.get().githubToken;
 
 export async function signInWithToken(token: string): Promise<GhUser> {

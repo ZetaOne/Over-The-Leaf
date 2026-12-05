@@ -282,6 +282,8 @@ export interface Settings {
   githubUser: string;
   githubClientId: string;
   githubOAuthProxy: string;
+  /** owner/repo of a personal template library (library.json at its root), shown as “My library”. */
+  libraryRepo: string;
   signaling: string;
   displayName: string;
   agentBridge: boolean;
@@ -310,6 +312,7 @@ const DEFAULTS: Settings = {
   githubUser: '',
   githubClientId: import.meta.env.VITE_GITHUB_CLIENT_ID || '',
   githubOAuthProxy: import.meta.env.VITE_GITHUB_OAUTH_PROXY || '/github-oauth',
+  libraryRepo: '',
   signaling: import.meta.env.VITE_SIGNALING || 'ws://localhost:4444',
   displayName: '',
   agentBridge: false,

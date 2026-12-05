@@ -38,7 +38,7 @@ export const universeThumb = (t: UniverseTemplate, size: 'small' | 'large' = 'sm
 export const universePage = (t: UniverseTemplate) => `https://typst.app/universe/package/${t.name}`;
 
 /** Minimal POSIX tar reader (ustar, with GNU/pax long names). */
-function untar(buf: Uint8Array): Map<string, Uint8Array> {
+export function untar(buf: Uint8Array): Map<string, Uint8Array> {
   const out = new Map<string, Uint8Array>();
   const dec = new TextDecoder();
   const str = (o: number, n: number) => dec.decode(buf.subarray(o, o + n)).replace(/\0.*$/s, '');
