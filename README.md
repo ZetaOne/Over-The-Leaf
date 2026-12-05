@@ -1,4 +1,6 @@
-# 🍃 Over-The-Leaf
+<p align="center"><img src="public/logo.svg" width="120" alt="Over-The-Leaf logo: a cocktail glass of green juice with a leaf-shaped lime wedge and a straw"></p>
+
+# Over-The-Leaf
 
 A **local-first, open-source LaTeX editor** in the spirit of Overleaf. TeX Live 2026
 runs **inside your browser as WebAssembly**, so your documents and the compilation stay

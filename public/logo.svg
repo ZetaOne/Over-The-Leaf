@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Over-The-Leaf">
+  <!-- straw (behind the glass rim, inside the drink) -->
+  <g transform="rotate(24 40 22)">
+    <rect x="37.5" y="1" width="5" height="34" rx="2.5" fill="#ef6f6c"/>
+    <path d="M37.5 7h5M37.5 14h5M37.5 21h5" stroke="#ffffff" stroke-width="2.4"/>
+  </g>
+  <!-- juice -->
+  <path d="M14.6 19 H49.4 L32 37.5 Z" fill="#3fb950"/>
+  <path d="M14.6 19 H49.4 L46.6 22 H17.4 Z" fill="#8ee09a"/>
+  <circle cx="27" cy="27" r="1.6" fill="#8ee09a"/>
+  <circle cx="34" cy="30.5" r="1.2" fill="#8ee09a"/>
+  <circle cx="31" cy="24.5" r="1" fill="#8ee09a"/>
+  <!-- glass: bowl, stem, foot -->
+  <path d="M9 13 H55 L32 38 Z" fill="none" stroke="#5b6b63" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M32 38 V54" stroke="#5b6b63" stroke-width="3" stroke-linecap="round"/>
+  <path d="M21 56 H43" stroke="#5b6b63" stroke-width="3.4" stroke-linecap="round"/>
+  <!-- leaf-shaped lime wedge perched on the rim -->
+  <g transform="rotate(-28 13 12)">
+    <path d="M4 13 C6 4 16 1 24 4 C21 12 13 16 4 13 Z" fill="#2e8b3e"/>
+    <path d="M6.6 11.9 C8.6 5.6 15.6 3.4 21.4 5.4 C19 11 12.8 13.6 6.6 11.9 Z" fill="#c9f2cf"/>
+    <path d="M7.4 11.4 C12 9.4 16.6 7.2 20.6 5.6 M11 10.6 L12.4 6.2 M15 9.2 L16.8 5 M11.6 10.5 L14.8 12.6 M15.4 9 L18.6 10.4" fill="none" stroke="#2e8b3e" stroke-width="0.9" stroke-linecap="round" opacity="0.75"/>
+  </g>
+</svg>

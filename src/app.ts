@@ -11,6 +11,7 @@ import { FolderSync, ensurePermission } from './localfolder';
 import * as T from './texttools';
 import { h, $, modal, promptDialog, confirmDialog, toast, menu, debounce, download } from './ui/dom';
 import { THEMES } from './themes';
+import { logoElement } from './logo';
 
 type Source = 'editor' | 'agent' | 'disk' | 'collab' | 'ui';
 type DrawerKind = 'history' | 'comments' | 'chat' | null;
@@ -902,10 +903,7 @@ function splitter(prev: HTMLElement, _side: 'left') {
 }
 
 export function leafLogo() {
-  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  s.setAttribute('viewBox', '0 0 64 64');
-  s.innerHTML = '<path d="M8 56C8 24 28 8 56 8c0 28-16 48-48 48z" fill="var(--accent)"/><path d="M14 50 44 20" stroke="var(--accent-fg)" stroke-width="3"/>';
-  return s;
+  return logoElement(24);
 }
 
 export function githubMark() {

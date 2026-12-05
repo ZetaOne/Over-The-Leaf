@@ -30,7 +30,7 @@ kbd { background: var(--bg-3); border: 1px solid var(--border); border-radius: 4
 .topbar { height: 46px; display: flex; align-items: center; gap: 6px; padding: 0 10px; background: var(--bg-2); border-bottom: 1px solid var(--border); flex-shrink: 0; }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; cursor: pointer; padding: 4px 8px; border-radius: var(--radius); }
 .brand:hover { background: var(--bg-3); }
-.brand svg { width: 22px; height: 22px; }
+.brand svg { width: 26px; height: 26px; }
 .project-title { font-weight: 600; padding: 4px 8px; border-radius: var(--radius); cursor: text; max-width: 30vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-title:hover { background: var(--bg-3); }
 .compile-group { display: flex; }
