@@ -1,0 +1,335 @@
+// Local persistence: everything lives in the browser's IndexedDB on the
+// user's own machine. Nothing is sent to a server unless the user explicitly
+// pushes to GitHub or joins a peer-to-peer collaboration room.
+
+export type Engine = 'pdflatex' | 'xelatex' | 'lualatex';
+
+export interface Project {
+  id: string;
+  name: string;
+  created: number;
+  updated: number;
+  mainFile: string;
+  engine: Engine;
+  tags?: string[];
+  archived?: boolean;
+  github?: { owner: string; repo: string; branch: string; lastSha?: string };
+  collabRoom?: string;
+}
+
+export type FileContent = string | Uint8Array;
+
+export interface ProjectFile {
+  projectId: string;
+  path: string;
+  content: FileContent;
+  updated: number;
+}
+
+export interface Snapshot {
+  id: string;
+  projectId: string;
+  time: number;
+  label?: string;
+  auto: boolean;
+  files: Record<string, FileContent>;
+}
+
+const DB_NAME = 'over-the-leaf';
+const DB_VERSION = 1;
+let dbPromise: Promise<IDBDatabase> | null = null;
+
+function db(): Promise<IDBDatabase> {
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        const d = req.result;
+        d.createObjectStore('projects', { keyPath: 'id' });
+        const files = d.createObjectStore('files', { keyPath: ['projectId', 'path'] });
+        files.createIndex('byProject', 'projectId');
+        const snaps = d.createObjectStore('snapshots', { keyPath: 'id' });
+        snaps.createIndex('byProject', 'projectId');
+        d.createObjectStore('handles'); // FileSystemDirectoryHandle per project
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  return dbPromise;
+}
+
+function wrap<T>(req: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function tx(storeNames: string | string[], mode: IDBTransactionMode = 'readonly') {
+  return (await db()).transaction(storeNames, mode);
+}
+
+export const uid = () =>
+  crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36);
+
+// ---------- text / binary detection ----------
+const TEXT_EXT = new Set([
+  'tex', 'bib', 'cls', 'sty', 'bst', 'bbx', 'cbx', 'lbx', 'dtx', 'ins', 'ltx', 'def', 'cfg', 'clo', 'fd',
+  'txt', 'md', 'markdown', 'json', 'yml', 'yaml', 'toml', 'csv', 'tsv', 'dat', 'xml', 'svg', 'html', 'css',
+  'js', 'ts', 'py', 'r', 'm', 'jl', 'lua', 'sh', 'tikz', 'pgf', 'asy', 'gnuplot', 'gp', 'latexmkrc', 'gitignore',
+  'bbl', 'aux', 'log', 'ist', 'glo', 'nlo', 'idx', 'rnw', 'rtex', 'lco', 'cbx', 'mkii', 'mkiv', 'org', 'rst',
+]);
+export function isTextPath(path: string): boolean {
+  const name = path.split('/').pop() || '';
+  if (!name.includes('.')) return true; // Makefile, LICENSE, latexmkrc...
+  const ext = name.split('.').pop()!.toLowerCase();
+  return TEXT_EXT.has(ext);
+}
+
+// ---------- projects ----------
+export async function listProjects(): Promise<Project[]> {
+  const t = await tx('projects');
+  const all = await wrap(t.objectStore('projects').getAll() as IDBRequest<Project[]>);
+  return all.sort((a, b) => b.updated - a.updated);
+}
+
+export async function getProject(id: string): Promise<Project | undefined> {
+  const t = await tx('projects');
+  return wrap(t.objectStore('projects').get(id) as IDBRequest<Project | undefined>);
+}
+
+export async function saveProject(p: Project): Promise<void> {
+  const t = await tx('projects', 'readwrite');
+  await wrap(t.objectStore('projects').put(p));
+}
+
+export async function touchProject(id: string): Promise<void> {
+  const p = await getProject(id);
+  if (p) {
+    p.updated = Date.now();
+    await saveProject(p);
+  }
+}
+
+export async function createProject(
+  name: string,
+  files: Record<string, FileContent>,
+  opts: Partial<Project> = {},
+): Promise<Project> {
+  const now = Date.now();
+  const mainFile =
+    opts.mainFile ||
+    (Object.keys(files).includes('main.tex') ? 'main.tex' : guessMainFile(files) || 'main.tex');
+  const p: Project = { id: uid(), name, created: now, updated: now, mainFile, engine: 'pdflatex', ...opts };
+  await saveProject(p);
+  const t = await tx('files', 'readwrite');
+  const store = t.objectStore('files');
+  for (const [path, content] of Object.entries(files)) {
+    store.put({ projectId: p.id, path, content, updated: now } satisfies ProjectFile);
+  }
+  await new Promise((r) => (t.oncomplete = r));
+  return p;
+}
+
+export function guessMainFile(files: Record<string, FileContent>): string | undefined {
+  const tex = Object.entries(files).filter(([p]) => p.endsWith('.tex'));
+  const withDoc = tex.filter(([, c]) => typeof c === 'string' && /\\documentclass/.test(c));
+  const pick = withDoc.sort((a, b) => a[0].split('/').length - b[0].split('/').length)[0] || tex[0];
+  return pick?.[0];
+}
+
+export async function deleteProject(id: string): Promise<void> {
+  const t = await tx(['projects', 'files', 'snapshots', 'handles'], 'readwrite');
+  t.objectStore('projects').delete(id);
+  t.objectStore('handles').delete(id);
+  for (const storeName of ['files', 'snapshots']) {
+    const idx = t.objectStore(storeName).index('byProject');
+    const keys = await wrap(idx.getAllKeys(id));
+    for (const k of keys) t.objectStore(storeName).delete(k);
+  }
+  await new Promise((r) => (t.oncomplete = r));
+}
+
+// ---------- files ----------
+export async function listFiles(projectId: string): Promise<ProjectFile[]> {
+  const t = await tx('files');
+  const res = await wrap(
+    t.objectStore('files').index('byProject').getAll(projectId) as IDBRequest<ProjectFile[]>,
+  );
+  return res.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+export async function getFile(projectId: string, path: string): Promise<ProjectFile | undefined> {
+  const t = await tx('files');
+  return wrap(t.objectStore('files').get([projectId, path]) as IDBRequest<ProjectFile | undefined>);
+}
+
+export async function putFile(projectId: string, path: string, content: FileContent): Promise<void> {
+  const t = await tx('files', 'readwrite');
+  await wrap(t.objectStore('files').put({ projectId, path, content, updated: Date.now() }));
+  touchProject(projectId);
+}
+
+export async function deleteFile(projectId: string, path: string): Promise<void> {
+  const t = await tx('files', 'readwrite');
+  await wrap(t.objectStore('files').delete([projectId, path]));
+  touchProject(projectId);
+}
+
+export async function renameFile(projectId: string, from: string, to: string): Promise<void> {
+  const f = await getFile(projectId, from);
+  if (!f) return;
+  await putFile(projectId, to, f.content);
+  await deleteFile(projectId, from);
+}
+
+export async function replaceAllFiles(projectId: string, files: Record<string, FileContent>) {
+  const t = await tx('files', 'readwrite');
+  const store = t.objectStore('files');
+  const keys = await wrap(store.index('byProject').getAllKeys(projectId));
+  for (const k of keys) store.delete(k);
+  const now = Date.now();
+  for (const [path, content] of Object.entries(files)) store.put({ projectId, path, content, updated: now });
+  await new Promise((r) => (t.oncomplete = r));
+  touchProject(projectId);
+}
+
+export async function filesAsRecord(projectId: string): Promise<Record<string, FileContent>> {
+  const out: Record<string, FileContent> = {};
+  for (const f of await listFiles(projectId)) out[f.path] = f.content;
+  return out;
+}
+
+// ---------- snapshots (version history) ----------
+export async function listSnapshots(projectId: string): Promise<Snapshot[]> {
+  const t = await tx('snapshots');
+  const res = await wrap(
+    t.objectStore('snapshots').index('byProject').getAll(projectId) as IDBRequest<Snapshot[]>,
+  );
+  return res.sort((a, b) => b.time - a.time);
+}
+
+function sameFiles(a: Record<string, FileContent>, b: Record<string, FileContent>) {
+  const ka = Object.keys(a), kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) {
+    const x = a[k], y = b[k];
+    if (y === undefined) return false;
+    if (typeof x === 'string' || typeof y === 'string') {
+      if (x !== y) return false;
+    } else if (x.byteLength !== y.byteLength) return false;
+  }
+  return true;
+}
+
+/** Saves a snapshot unless nothing changed since the latest one. Keeps the newest 200 auto snapshots. */
+export async function takeSnapshot(projectId: string, label?: string, auto = false): Promise<Snapshot | null> {
+  const files = await filesAsRecord(projectId);
+  const snaps = await listSnapshots(projectId);
+  if (auto && snaps[0] && sameFiles(snaps[0].files, files)) return null;
+  const s: Snapshot = { id: uid(), projectId, time: Date.now(), label, auto, files };
+  const t = await tx('snapshots', 'readwrite');
+  const store = t.objectStore('snapshots');
+  store.put(s);
+  const autos = snaps.filter((x) => x.auto && !x.label);
+  for (const old of autos.slice(199)) store.delete(old.id);
+  await new Promise((r) => (t.oncomplete = r));
+  return s;
+}
+
+export async function labelSnapshot(id: string, label: string) {
+  const t = await tx('snapshots', 'readwrite');
+  const store = t.objectStore('snapshots');
+  const s = (await wrap(store.get(id))) as Snapshot | undefined;
+  if (s) {
+    s.label = label;
+    store.put(s);
+  }
+}
+
+// ---------- local folder handles ----------
+export async function saveHandle(projectId: string, handle: FileSystemDirectoryHandle | null) {
+  const t = await tx('handles', 'readwrite');
+  if (handle) await wrap(t.objectStore('handles').put(handle, projectId));
+  else await wrap(t.objectStore('handles').delete(projectId));
+}
+export async function getHandle(projectId: string): Promise<FileSystemDirectoryHandle | undefined> {
+  const t = await tx('handles');
+  return wrap(t.objectStore('handles').get(projectId) as IDBRequest<FileSystemDirectoryHandle | undefined>);
+}
+
+// ---------- settings (localStorage) ----------
+export interface Settings {
+  theme: string;
+  fontSize: number;
+  fontFamily: string;
+  keymap: 'default' | 'vim' | 'emacs';
+  lineWrap: boolean;
+  spellcheck: boolean;
+  autoCompile: boolean;
+  autoCompileDelay: number;
+  pdfDark: boolean;
+  autocomplete: boolean;
+  closeBrackets: boolean;
+  lineNumbers: boolean;
+  githubToken: string;
+  githubUser: string;
+  githubClientId: string;
+  githubOAuthProxy: string;
+  signaling: string;
+  displayName: string;
+  agentBridge: boolean;
+  agentBridgeUrl: string;
+  agentBridgeToken: string;
+  texPackages: 'auto' | 'basic' | 'recommended' | 'extra';
+  draftMode: boolean;
+  stopOnFirstError: boolean;
+}
+
+const DEFAULTS: Settings = {
+  theme: 'leaf-light',
+  fontSize: 14,
+  fontFamily: "'JetBrains Mono', 'Fira Code', ui-monospace, Menlo, Consolas, monospace",
+  keymap: 'default',
+  lineWrap: true,
+  spellcheck: true,
+  autoCompile: false,
+  autoCompileDelay: 1500,
+  pdfDark: false,
+  autocomplete: true,
+  closeBrackets: true,
+  lineNumbers: true,
+  githubToken: '',
+  githubUser: '',
+  githubClientId: import.meta.env.VITE_GITHUB_CLIENT_ID || '',
+  githubOAuthProxy: import.meta.env.VITE_GITHUB_OAUTH_PROXY || '/github-oauth',
+  signaling: import.meta.env.VITE_SIGNALING || 'ws://localhost:4444',
+  displayName: '',
+  agentBridge: false,
+  agentBridgeUrl: 'ws://127.0.0.1:7878',
+  agentBridgeToken: '',
+  texPackages: 'auto',
+  draftMode: false,
+  stopOnFirstError: false,
+};
+
+const SETTINGS_KEY = 'otl-settings';
+type Listener = (s: Settings, changed: (keyof Settings)[]) => void;
+const listeners = new Set<Listener>();
+let current: Settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
+
+export const settings = {
+  get: () => current,
+  set(patch: Partial<Settings>) {
+    const changed = (Object.keys(patch) as (keyof Settings)[]).filter((k) => patch[k] !== current[k]);
+    if (!changed.length) return;
+    current = { ...current, ...patch };
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(current));
+    listeners.forEach((l) => l(current, changed));
+  },
+  on(l: Listener) {
+    listeners.add(l);
+    return () => listeners.delete(l);
+  },
+};

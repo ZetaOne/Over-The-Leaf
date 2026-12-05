@@ -1,0 +1,46 @@
+{
+  "name": "over-the-leaf",
+  "version": "0.1.0",
+  "description": "Local-first, open-source LaTeX editor: WebAssembly TeX Live in the browser, GitHub sync, P2P collaboration, agent-drivable via MCP.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "setup": "npm run assets && npm run template-assets && npm --prefix bridge install",
+    "assets": "texlyre-busytex download-assets ./public/core",
+    "template-assets": "node scripts/fetch-template-assets.mjs",
+    "bridge": "node bridge/server.js",
+    "signaling": "PORT=4444 node node_modules/y-webrtc/bin/server.js",
+    "typecheck": "tsc"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "devDependencies": {
+    "playwright-core": "^1.65.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/legacy-modes": "^6.5.5",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
+    "@lezer/highlight": "^1.2.5",
+    "@replit/codemirror-emacs": "^6.1.0",
+    "@replit/codemirror-vim": "^6.4.0",
+    "codemirror": "^6.0.2",
+    "fflate": "^0.8.3",
+    "pdfjs-dist": "^6.5.438",
+    "texlyre-busytex": "^1.4.1",
+    "y-codemirror.next": "^0.3.6",
+    "y-indexeddb": "^9.0.12",
+    "y-webrtc": "^10.3.0",
+    "yjs": "^13.6.33"
+  }
+}

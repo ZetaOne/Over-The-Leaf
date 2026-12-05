@@ -1,0 +1,921 @@
+// Application core: project state, file operations (one code path for edits coming
+// from the editor, agents, the local folder or collaborators), compile, and the workspace UI.
+import * as store from './store';
+import { settings, isTextPath, type Project, type FileContent } from './store';
+import { Editor } from './editor';
+import { PdfView } from './pdfview';
+import { SyncTex } from './synctex';
+import { compile as runCompile, initEngine, engineReady, type CompileOutput, type Diagnostic } from './compiler';
+import { CollabSession } from './collab';
+import { FolderSync, ensurePermission } from './localfolder';
+import * as T from './texttools';
+import { h, $, modal, promptDialog, confirmDialog, toast, menu, debounce, download } from './ui/dom';
+import { THEMES } from './themes';
+
+type Source = 'editor' | 'agent' | 'disk' | 'collab' | 'ui';
+type DrawerKind = 'history' | 'comments' | 'chat' | null;
+
+export class App {
+  project: Project | null = null;
+  files = new Map<string, FileContent>();
+  current: string | null = null;
+  lastCompile: CompileOutput | null = null;
+  synctex: SyncTex | null = null;
+  collab: CollabSession | null = null;
+  folder: FolderSync | null = null;
+  compiling = false;
+  editor!: Editor;
+  pdf!: PdfView;
+  drawer: DrawerKind = null;
+  private expanded = new Set<string>();
+  private pendingSaves = new Map<string, FileContent>();
+  private lastAutoSnapshot = 0;
+  private recompileAfter = false;
+  private boundYText: unknown = null; // the Y.Text the editor is currently bound to (live session)
+  private hooks: { drawer?: (k: DrawerKind) => void; dashboard?: () => void } = {};
+
+  // DOM refs (workspace)
+  root!: HTMLElement;
+  private treeEl!: HTMLElement;
+  private outlineEl!: HTMLElement;
+  private pdfEl!: HTMLElement;
+  private pdfEmpty!: HTMLElement;
+  private logsEl!: HTMLElement;
+  private statusEl!: HTMLElement;
+  private compileBtn!: HTMLButtonElement;
+  private editorHost!: HTMLElement;
+  private binaryHost!: HTMLElement;
+  private edStatus!: HTMLElement;
+  private drawerEl!: HTMLElement;
+  private diagBadge!: HTMLElement;
+  private zoomLabel!: HTMLElement;
+
+  setHooks(h: App['hooks']) { this.hooks = h; }
+
+  // ================= file model =================
+  fileRecord(): Record<string, FileContent> { return Object.fromEntries(this.files); }
+
+  private flushSaves = debounce(async () => {
+    if (!this.project) return;
+    const pid = this.project.id;
+    const batch = [...this.pendingSaves];
+    this.pendingSaves.clear();
+    for (const [p, c] of batch) await store.putFile(pid, p, c);
+  }, 400);
+
+  /** The single entry point for changing a file. */
+  setFile(path: string, content: FileContent, source: Source) {
+    if (!this.project) return;
+    const isNew = !this.files.has(path);
+    const prev = this.files.get(path);
+    if (prev === content) return;
+    this.files.set(path, content);
+    this.pendingSaves.set(path, content);
+    this.flushSaves();
+    if (source !== 'disk') this.folder?.write(path, content).catch((e) => console.warn(e));
+    const editorIsLive = source === 'editor' && !!this.boundYText && this.boundYText === this.collab?.text(path);
+    if (this.collab && source !== 'collab' && !editorIsLive) this.collab.setFile(path, content);
+    if (source !== 'editor' && path === this.current && typeof content === 'string' && !(this.collab && this.collab.text(path))) {
+      this.editor.replaceContent(content);
+    }
+    if (source !== 'editor' && path === this.current && typeof content !== 'string') this.showFile(path);
+    if (isNew) this.renderTree();
+    if (path.endsWith('.tex')) this.renderOutlineSoon();
+    if (path === T.COMMENTS_PATH) { this.refreshCommentMarkers(); this.hooks.drawer?.(this.drawer); }
+    this.scheduleAutoCompile();
+  }
+
+  async removeFile(path: string, source: Source) {
+    if (!this.project || !this.files.has(path)) return;
+    this.files.delete(path);
+    this.pendingSaves.delete(path);
+    await store.deleteFile(this.project.id, path);
+    if (source !== 'disk') this.folder?.remove(path);
+    if (this.collab && source !== 'collab') this.collab.deleteFile(path);
+    this.editor.forget(path);
+    if (this.current === path) {
+      this.current = null;
+      const next = this.project.mainFile && this.files.has(this.project.mainFile) ? this.project.mainFile : [...this.files.keys()].find(isTextPath);
+      if (next) this.openFile(next); else this.showFile(null);
+    }
+    this.renderTree();
+    this.renderOutlineSoon();
+  }
+
+  async renamePath(from: string, to: string) {
+    if (!this.project || from === to) return;
+    const moves = [...this.files.keys()].filter((p) => p === from || p.startsWith(from + '/'));
+    for (const p of moves) {
+      const np = to + p.slice(from.length);
+      if (this.files.has(np)) { toast(`${np} already exists`, 'error'); return; }
+    }
+    for (const p of moves) {
+      const np = to + p.slice(from.length);
+      const c = this.files.get(p)!;
+      this.setFile(np, c, 'ui');
+      await this.removeFile(p, 'ui');
+      if (this.project.mainFile === p) await this.updateProject({ mainFile: np });
+    }
+    if (moves.includes(this.current || '')) this.openFile(to + (this.current || '').slice(from.length));
+    this.renderTree();
+  }
+
+  async updateProject(patch: Partial<Project>) {
+    if (!this.project) return;
+    Object.assign(this.project, patch);
+    await store.saveProject(this.project);
+    if (this.collab && (patch.mainFile || patch.engine)) {
+      if (patch.mainFile) this.collab.meta.set('mainFile', patch.mainFile);
+      if (patch.engine) this.collab.meta.set('engine', patch.engine);
+    }
+    this.renderTopbarInfo();
+  }
+
+  // ================= project lifecycle =================
+  async openProject(id: string) {
+    await this.closeProject();
+    const p = await store.getProject(id);
+    if (!p) { toast('Project not found', 'error'); this.hooks.dashboard?.(); return; }
+    this.project = p;
+    for (const f of await store.listFiles(id)) this.files.set(f.path, f.content);
+    if (!this.files.size) this.files.set('main.tex', '');
+    location.hash = `#/project/${id}`;
+    this.buildWorkspace();
+    const first = this.files.has(p.mainFile) ? p.mainFile : [...this.files.keys()].find((f) => f.endsWith('.tex')) || [...this.files.keys()][0];
+    for (const dir of new Set([...this.files.keys()].map((f) => f.split('/').slice(0, -1).join('/')).filter(Boolean))) {
+      if (first?.startsWith(dir + '/')) this.expanded.add(dir);
+    }
+    this.openFile(first);
+    this.renderTree();
+    this.renderOutline();
+    // Re-attach a linked local folder if permission is still granted.
+    const handle = await store.getHandle(id);
+    if (handle && (await ensurePermission(handle, false))) this.startFolderSync(handle, false);
+    else if (handle) this.setStatus('Linked folder needs permission — click “Folder” to reconnect');
+    if (p.collabRoom) this.setStatus('This project was shared. Use Share → Rejoin to reconnect to collaborators.');
+    // Warm up the engine, then compile once.
+    this.compile();
+  }
+
+  async closeProject() {
+    this.flushSaves.flush();
+    this.folder?.stop();
+    this.folder = null;
+    this.collab?.destroy();
+    this.collab = null;
+    this.project = null;
+    this.files.clear();
+    this.current = null;
+    this.lastCompile = null;
+    this.synctex = null;
+    this.editor?.dropCache();
+    this.pdf?.clear();
+    this.expanded.clear();
+  }
+
+  // ================= editor / files UI =================
+  openFile(path: string | undefined, line?: number) {
+    if (!path || !this.files.has(path)) return;
+    this.current = path;
+    this.showFile(path);
+    if (line) this.editor.gotoLine(line);
+    this.collab?.setActiveFile(path);
+    const parts = path.split('/');
+    for (let i = 1; i < parts.length; i++) this.expanded.add(parts.slice(0, i).join('/'));
+    this.renderTree();
+    this.applyDiagnosticsToEditor();
+    this.refreshCommentMarkers();
+  }
+
+  private showFile(path: string | null) {
+    const content = path ? this.files.get(path) : undefined;
+    if (path && typeof content === 'string') {
+      this.binaryHost.classList.add('hidden');
+      this.editorHost.classList.remove('hidden');
+      const ytext = this.collab?.text(path);
+      this.boundYText = ytext || null;
+      this.editor.open(path, content, ytext ? { ytext, awareness: this.collab!.awareness } : {});
+      this.updateEditorStatus();
+    } else {
+      this.editorHost.classList.add('hidden');
+      this.binaryHost.classList.remove('hidden');
+      this.binaryHost.replaceChildren();
+      if (!path || !content) { this.binaryHost.append(h('p', { class: 'muted' }, 'No file open')); return; }
+      const ext = path.split('.').pop()!.toLowerCase();
+      const mime = ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', webp: 'image/webp', pdf: 'application/pdf' } as Record<string, string>)[ext];
+      if (mime?.startsWith('image/')) {
+        const url = URL.createObjectURL(new Blob([content as BlobPart], { type: mime }));
+        this.binaryHost.append(h('img', { src: url, alt: path }));
+      } else if (mime === 'application/pdf') {
+        const url = URL.createObjectURL(new Blob([content as BlobPart], { type: mime }));
+        this.binaryHost.append(h('iframe', { src: url, style: 'width:100%;height:100%;border:0' }));
+      }
+      this.binaryHost.append(h('div', { class: 'muted' }, `${path} — ${((content as Uint8Array).byteLength / 1024).toFixed(1)} KB (binary file)`),
+        h('button', { class: 'btn', onclick: () => download(path.split('/').pop()!, content as BlobPart) }, 'Download'));
+    }
+  }
+
+  private updateEditorStatus = debounce(() => {
+    if (!this.current || !this.edStatus) return;
+    const content = this.files.get(this.current);
+    const wc = typeof content === 'string' && this.current.endsWith('.tex') ? T.wordCount(content) : null;
+    this.edStatus.replaceChildren(...[
+      h('span', null, this.current),
+      h('span', null, `Ln ${this.editor.cursorLine()}`),
+      wc ? h('span', { title: 'Approximate word count of this file (main text, excluding commands and maths)' }, `${wc.words} words`) : null,
+      h('span', { class: 'grow' }),
+      this.folder ? h('span', { title: 'Synced with a folder on disk' }, '📁 folder sync') : null,
+      this.collab ? h('span', null, `👥 ${this.collab.peers().length} online`) : null,
+      h('span', null, settings.get().keymap !== 'default' ? settings.get().keymap.toUpperCase() : ''),
+    ].filter((x): x is HTMLSpanElement => !!x));
+  }, 150);
+
+  // ================= compile =================
+  private scheduleAutoCompile = debounce(() => {
+    if (settings.get().autoCompile && this.project) this.compile();
+  }, settings.get().autoCompileDelay);
+
+  async compile() {
+    if (!this.project) return;
+    if (this.compiling) { this.recompileAfter = true; return; }
+    this.compiling = true;
+    this.compileBtn.disabled = true;
+    this.compileBtn.textContent = 'Compiling…';
+    const showProgress = !engineReady();
+    if (showProgress && !this.lastCompile) this.renderPdfEmpty('loading');
+    const project = this.project;
+    try {
+      const out = await runCompile({ files: this.fileRecord(), mainFile: project.mainFile, engine: project.engine, draft: settings.get().draftMode },
+        (msg, pct) => { this.setStatus(msg); if (pct !== undefined) this.updateProgress(pct); });
+      if (this.project !== project) return;
+      this.lastCompile = out;
+      const errors = out.diagnostics.filter((d) => d.severity === 'error').length;
+      const warnings = out.diagnostics.filter((d) => d.severity === 'warning').length;
+      if (out.pdf) {
+        this.pdfEmpty.classList.add('hidden');
+        await this.pdf.load(out.pdf);
+        this.synctex = out.synctex ? await SyncTex.fromGzip(out.synctex) : null;
+      } else if (!this.pdf.pageCount) this.renderPdfEmpty('failed');
+      this.setStatus(`${out.success ? 'Compiled' : 'Failed'} in ${(out.durationMs / 1000).toFixed(1)}s` + (errors ? ` · ${errors} error(s)` : '') + (warnings ? ` · ${warnings} warning(s)` : ''));
+      this.diagBadge.textContent = String(errors || warnings || '');
+      this.diagBadge.className = `badge ${errors ? '' : 'warn'} ${errors || warnings ? '' : 'hidden'}`;
+      this.renderLogs();
+      if (errors && !out.success) this.toggleLogs(true);
+      this.applyDiagnosticsToEditor();
+      if (out.success && Date.now() - this.lastAutoSnapshot > 5 * 60_000) {
+        this.lastAutoSnapshot = Date.now();
+        this.flushSaves.flush();
+        setTimeout(() => store.takeSnapshot(project.id, undefined, true), 800);
+      }
+    } catch (e) {
+      this.setStatus('Engine error: ' + (e instanceof Error ? e.message : String(e)));
+      this.renderPdfEmpty('engine-error', e instanceof Error ? e.message : String(e));
+    } finally {
+      this.compiling = false;
+      this.compileBtn.disabled = false;
+      this.compileBtn.textContent = 'Recompile';
+      if (this.recompileAfter) { this.recompileAfter = false; this.compile(); }
+    }
+  }
+
+  private applyDiagnosticsToEditor() {
+    if (!this.current || !this.editor) return;
+    const ds = (this.lastCompile?.diagnostics || []).filter((d) => d.file === this.current);
+    this.editor.setDiagnostics(ds);
+  }
+
+  syncToPdf() {
+    if (!this.synctex || !this.current) return toast('Compile first to enable SyncTeX', 'info');
+    const rects = this.synctex.forward(this.current, this.editor.cursorLine());
+    if (!rects.length) return toast('No matching location in the PDF', 'info');
+    this.pdf.highlight(rects);
+  }
+
+  private inverseSearch(page: number, x: number, y: number) {
+    const loc = this.synctex?.inverse(page, x, y);
+    if (!loc) return;
+    if (!this.files.has(loc.file)) return toast(`Source ${loc.file} is not in the project`, 'info');
+    this.openFile(loc.file, loc.line);
+  }
+
+  // ================= local folder =================
+  async startFolderSync(handle: FileSystemDirectoryHandle, firstLink: boolean) {
+    if (!this.project) return;
+    this.folder?.stop();
+    const fs = new FolderSync(handle, (changes) => {
+      for (const [p, c] of changes) {
+        if (c === null) this.removeFile(p, 'disk');
+        else this.setFile(p, c, 'disk');
+      }
+      this.setStatus(`Picked up ${changes.size} change(s) from disk`);
+    });
+    let preferDisk = false;
+    if (firstLink) {
+      const disk = await (await import('./localfolder')).readFolder(handle);
+      if (disk.size) {
+        preferDisk = await confirmDialog('Folder is not empty',
+          `“${handle.name}” already contains ${disk.size} file(s). Load them into this project (disk wins), or write the project into the folder (project wins)?`,
+          'Load from folder');
+      }
+    }
+    const disk = await fs.start(this.fileRecord(), preferDisk);
+    if (preferDisk) for (const [p, e] of disk) this.setFile(p, e.content, 'disk');
+    this.folder = fs;
+    await store.saveHandle(this.project.id, handle);
+    this.setStatus(`Syncing with folder “${handle.name}”`);
+    this.updateEditorStatus();
+  }
+
+  async stopFolderSync() {
+    if (!this.project) return;
+    this.folder?.stop();
+    this.folder = null;
+    await store.saveHandle(this.project.id, null);
+    this.setStatus('Folder unlinked');
+    this.updateEditorStatus();
+  }
+
+  // ================= collaboration =================
+  startCollab(room: string, password: string, host: boolean, onReady?: () => void) {
+    if (!this.project) return;
+    this.collab?.destroy();
+    const session = new CollabSession(room, password);
+    this.collab = session;
+    if (host) session.seed(this.fileRecord(), { mainFile: this.project.mainFile, engine: this.project.engine, name: this.project.name });
+    session.onFilesChanged((changes) => {
+      for (const [p, c] of changes) {
+        if (c === null) this.removeFile(p, 'collab');
+        else if (this.files.get(p) !== c) this.setFile(p, c, 'collab');
+      }
+      // The shared text for the open file arrived after the editor opened it: bind now.
+      if (this.current && changes.has(this.current) && this.collab?.text(this.current) && this.boundYText !== this.collab.text(this.current)) {
+        this.showFile(this.current);
+      }
+    });
+    session.meta.observe(() => {
+      const mf = session.meta.get('mainFile') as string | undefined;
+      const en = session.meta.get('engine') as store.Engine | undefined;
+      if (this.project && ((mf && mf !== this.project.mainFile) || (en && en !== this.project.engine))) {
+        Object.assign(this.project, mf ? { mainFile: mf } : {}, en ? { engine: en } : {});
+        store.saveProject(this.project);
+        this.renderTree();
+        this.renderTopbarInfo();
+      }
+    });
+    session.awareness.on('change', () => { this.renderTree(); this.updateEditorStatus(); this.renderPresence(); });
+    session.chat.observe(() => { if (this.drawer === 'chat') this.hooks.drawer?.('chat'); else this.setStatus('💬 New chat message'); });
+    this.updateProject({ collabRoom: `${room}#${password}` });
+    if (this.current) this.showFile(this.current); // rebind editor to the shared text
+    this.renderPresence();
+    onReady?.();
+  }
+
+  stopCollab() {
+    this.collab?.destroy();
+    this.collab = null;
+    this.boundYText = null;
+    this.updateProject({ collabRoom: undefined });
+    if (this.current) this.showFile(this.current);
+    this.renderPresence();
+  }
+
+  // ================= comments =================
+  comments(): T.Comment[] { return T.parseComments(this.files.get(T.COMMENTS_PATH)); }
+  saveComments(list: T.Comment[]) { this.setFile(T.COMMENTS_PATH, JSON.stringify(list, null, 2), 'ui'); }
+  addComment(path: string, line: number, text: string, author?: string): T.Comment {
+    const content = this.files.get(path);
+    if (typeof content !== 'string') throw new Error(`${path} is not a text file`);
+    const c: T.Comment = {
+      id: store.uid(), path, line, anchor: content.split('\n')[line - 1] ?? '', text,
+      author: author || settings.get().displayName || settings.get().githubUser || 'Me', time: Date.now(), replies: [],
+    };
+    this.saveComments([...this.comments(), c]);
+    return c;
+  }
+  refreshCommentMarkers() {
+    if (!this.current || !this.editor) return;
+    const content = this.files.get(this.current);
+    if (typeof content !== 'string') return;
+    this.editor.setCommentLines(this.comments().filter((c) => c.path === this.current && !c.resolved).map((c) => T.reanchor(c, content)));
+  }
+
+  // ================= workspace UI =================
+  buildWorkspace() {
+    const app = $('#app');
+    this.treeEl = h('div', { class: 'tree' });
+    this.outlineEl = h('div', { class: 'pane-body' });
+    this.editorHost = h('div', { id: 'editor' });
+    this.binaryHost = h('div', { class: 'binary-view hidden' });
+    this.edStatus = h('div', { class: 'editor-status' });
+    this.pdfEl = h('div');
+    this.pdfEmpty = h('div', { class: 'pdf-empty' });
+    this.logsEl = h('div', { class: 'logs hidden' });
+    this.statusEl = h('span', { class: 'status-text' });
+    this.drawerEl = h('div', { class: 'pane drawer hidden' });
+    this.diagBadge = h('span', { class: 'badge hidden' });
+    this.zoomLabel = h('span', { class: 'small muted', style: 'min-width:42px;text-align:center' }, '100%');
+    this.compileBtn = h('button', { class: 'btn primary', title: 'Compile (Ctrl+S / Ctrl+Enter)', onclick: () => this.compile() }, 'Recompile');
+
+    const sidebar = h('div', { class: 'pane sidebar' },
+      h('div', { class: 'pane-head' },
+        h('span', { class: 'title grow' }, 'Files'),
+        h('button', { class: 'icon-btn', title: 'New file', onclick: () => this.newFileDialog() }, '＋📄'),
+        h('button', { class: 'icon-btn', title: 'New folder', onclick: () => this.newFolderDialog() }, '＋📁'),
+        h('button', { class: 'icon-btn', title: 'Upload files', onclick: () => this.uploadDialog() }, '⤒'),
+      ),
+      h('div', { class: 'pane-body', ondragover: (e: DragEvent) => e.preventDefault(), ondrop: (e: DragEvent) => this.onDropFiles(e, '') }, this.treeEl),
+      h('div', { class: 'outline' }, h('div', { class: 'pane-head' }, h('span', { class: 'title' }, 'Outline')), this.outlineEl),
+    );
+
+    const fmt = (label: string, title: string, fn: () => void, cls = '') => h('button', { class: `icon-btn fmt-btn ${cls}`, title, onclick: fn }, label);
+    const editorPane = h('div', { class: 'pane editor-pane' },
+      h('div', { class: 'pane-head' },
+        fmt('B', 'Bold (Ctrl+B)', () => this.editor.wrap('\\textbf{', '}'), 'b'),
+        fmt('I', 'Italic (Ctrl+I)', () => this.editor.wrap('\\textit{', '}')),
+        fmt('T', 'Monospace', () => this.editor.wrap('\\texttt{', '}')),
+        h('span', { class: 'vsep' }),
+        fmt('H§', 'Section', () => this.editor.wrap('\\section{', '}')),
+        fmt('H²', 'Subsection', () => this.editor.wrap('\\subsection{', '}')),
+        h('span', { class: 'vsep' }),
+        fmt('∑', 'Inline maths', () => this.editor.wrap('$', '$')),
+        fmt('∫∫', 'Display maths', () => this.editor.wrap('\\begin{equation}\n  ', '\n\\end{equation}')),
+        fmt('Ω', 'Symbol palette', () => this.symbolPalette()),
+        h('span', { class: 'vsep' }),
+        fmt('•≡', 'Bulleted list', () => this.editor.wrap('\\begin{itemize}\n  \\item ', '\n\\end{itemize}')),
+        fmt('1≡', 'Numbered list', () => this.editor.wrap('\\begin{enumerate}\n  \\item ', '\n\\end{enumerate}')),
+        fmt('🖼', 'Insert figure', () => this.insertFigure()),
+        fmt('▦', 'Insert table', () => this.insertTable()),
+        fmt('🔗', 'Insert reference/citation', () => this.insertRef()),
+        h('span', { class: 'vsep' }),
+        fmt('💬', 'Comment on this line', () => this.commentOnLine()),
+        fmt('🔍', 'Find & replace (Ctrl+F)', () => this.editor.search()),
+        h('span', { class: 'grow' }),
+        h('button', { class: 'icon-btn', title: 'Go to PDF location (SyncTeX) — Ctrl+Alt+→', onclick: () => this.syncToPdf() }, '→ PDF'),
+      ),
+      this.editorHost, this.binaryHost, this.edStatus,
+    );
+
+    const pdfPane = h('div', { class: `pane pdf-pane ${settings.get().pdfDark ? 'pdf-dark' : ''}` },
+      h('div', { class: 'pane-head' },
+        h('button', { class: 'icon-btn', title: 'Logs and errors', onclick: () => this.toggleLogs() }, '⚠ Logs ', this.diagBadge),
+        h('span', { class: 'vsep' }),
+        h('button', { class: 'icon-btn', title: 'Zoom out', onclick: () => this.pdf.zoomBy(1 / 1.15) }, '−'),
+        this.zoomLabel,
+        h('button', { class: 'icon-btn', title: 'Zoom in', onclick: () => this.pdf.zoomBy(1.15) }, '+'),
+        h('button', { class: 'icon-btn', title: 'Fit width', onclick: () => this.pdf.setZoom('fit-width') }, '↔'),
+        h('button', { class: 'icon-btn', title: 'Fit page', onclick: () => this.pdf.setZoom('fit-page') }, '⤢'),
+        h('span', { class: 'vsep' }),
+        h('button', { class: 'icon-btn', title: 'Dark PDF', onclick: (e: Event) => {
+          settings.set({ pdfDark: !settings.get().pdfDark });
+          pdfPane.classList.toggle('pdf-dark', settings.get().pdfDark);
+          (e.currentTarget as HTMLElement).classList.toggle('active', settings.get().pdfDark);
+        } }, '◐'),
+        h('span', { class: 'grow' }),
+        h('span', { class: 'small muted' }, 'Double-click PDF → source'),
+        h('button', { class: 'icon-btn', title: 'Download PDF', onclick: () => this.downloadPdf() }, '⤓ PDF'),
+      ),
+      this.pdfEmpty, this.pdfEl, this.logsEl,
+    );
+
+    const ws = h('div', { class: 'workspace' }, sidebar, splitter(sidebar, 'left'), editorPane, splitter(editorPane, 'left'), pdfPane, this.drawerEl);
+    const top = this.buildTopbar();
+    app.replaceChildren(top, ws);
+    this.root = ws;
+
+    this.editor = new Editor(this.editorHost, {
+      labels: () => T.labels(this.fileRecord()),
+      citeKeys: () => T.citeKeys(this.fileRecord()),
+      files: () => [...this.files.keys()],
+    });
+    this.editor.onChange = (path, content) => { this.setFile(path, content, 'editor'); this.updateEditorStatus(); };
+    this.editor.onCursor = () => { this.updateEditorStatus(); this.highlightOutline(); };
+    this.pdf = new PdfView(this.pdfEl);
+    this.pdfEl.classList.add('pdf-scroll');
+    this.pdf.onInverseSearch = (p, x, y) => this.inverseSearch(p, x, y);
+    this.pdf.onZoomChange = (l) => (this.zoomLabel.textContent = l);
+    this.renderPdfEmpty('idle');
+    this.renderTopbarInfo();
+  }
+
+  private topInfo!: HTMLElement;
+  private presenceEl!: HTMLElement;
+  private bridgeDot!: HTMLElement;
+
+  private buildTopbar() {
+    this.topInfo = h('span', { class: 'project-title', title: 'Rename project', onclick: () => this.renameProject() });
+    this.presenceEl = h('span', { class: 'row' });
+    this.bridgeDot = h('span', { class: 'dot hidden', title: 'Agent bridge' });
+    const engineBtn = h('button', { class: 'btn primary', title: 'Compiler options', onclick: (e: Event) => this.compileMenu(e.currentTarget as HTMLElement) }, '▾');
+    return h('div', { class: 'topbar' },
+      h('span', { class: 'brand', title: 'All projects', onclick: () => this.hooks.dashboard?.() }, leafLogo(), 'Over-The-Leaf'),
+      h('span', { class: 'vsep' }),
+      this.topInfo,
+      h('span', { class: 'compile-group' }, this.compileBtn, engineBtn),
+      this.statusEl,
+      h('span', { class: 'grow' }),
+      this.presenceEl,
+      h('button', { class: 'icon-btn', title: 'Share & collaborate live (peer-to-peer)', onclick: () => (window as unknown as { otlDialogs: Dialogs }).otlDialogs.share() }, '👥 Share'),
+      h('button', { class: 'icon-btn', title: 'GitHub sync', onclick: () => (window as unknown as { otlDialogs: Dialogs }).otlDialogs.github() }, githubMark(), ' GitHub'),
+      h('button', { class: 'icon-btn', title: 'Sync with a folder on this computer', onclick: () => (window as unknown as { otlDialogs: Dialogs }).otlDialogs.folder() }, '📁 Folder'),
+      h('button', { class: 'icon-btn', title: 'Version history', onclick: () => this.toggleDrawer('history') }, '🕘 History'),
+      h('button', { class: 'icon-btn', title: 'Review comments', onclick: () => this.toggleDrawer('comments') }, '💬 Review'),
+      h('button', { class: 'icon-btn', title: 'Chat with collaborators', onclick: () => this.toggleDrawer('chat') }, '🗨 Chat'),
+      h('button', { class: 'icon-btn', title: 'Theme', onclick: (e: Event) => menu(e.currentTarget as HTMLElement, THEMES.map((t) => ({ label: t.name, checked: settings.get().theme === t.id, onClick: () => settings.set({ theme: t.id }) }))) }, '🎨'),
+      h('button', { class: 'icon-btn', title: 'Download / export', onclick: (e: Event) => this.exportMenu(e.currentTarget as HTMLElement) }, '⤓'),
+      h('button', { class: 'icon-btn', title: 'Settings', onclick: () => (window as unknown as { otlDialogs: Dialogs }).otlDialogs.settings() }, this.bridgeDot, ' ⚙'),
+    );
+  }
+
+  setBridgeStatus(s: string, detail?: string) {
+    if (!this.bridgeDot) return;
+    this.bridgeDot.className = `dot ${s === 'connected' ? 'on' : s === 'error' ? 'err' : s === 'connecting' ? 'wait' : ''}`;
+    this.bridgeDot.title = `Agent bridge: ${s}${detail ? ' — ' + detail : ''}`;
+    if (s === 'off') this.bridgeDot.classList.add('hidden'); else this.bridgeDot.classList.remove('hidden');
+  }
+
+  private renderTopbarInfo() {
+    if (!this.topInfo || !this.project) return;
+    this.topInfo.textContent = this.project.name;
+    document.title = `${this.project.name} — Over-The-Leaf`;
+  }
+
+  private renderPresence() {
+    if (!this.presenceEl) return;
+    const peers = this.collab?.peers() || [];
+    this.presenceEl.replaceChildren(...peers.map((p) =>
+      h('span', { title: `${p.name}${p.self ? ' (you)' : ''}${p.file ? ' — ' + p.file : ''}`, style: `background:${p.color};color:#fff;border-radius:50%;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;cursor:pointer`, onclick: () => p.file && this.openFile(p.file) },
+        p.name.slice(0, 2).toUpperCase())));
+  }
+
+  setStatus(msg: string) { if (this.statusEl) { this.statusEl.textContent = msg; this.statusEl.title = msg; } }
+
+  private progressBar: HTMLElement | null = null;
+  private updateProgress(pct: number) { if (this.progressBar) (this.progressBar.firstChild as HTMLElement).style.width = `${pct}%`; }
+
+  private renderPdfEmpty(kind: 'idle' | 'loading' | 'failed' | 'engine-error', detail = '') {
+    this.pdfEmpty.classList.remove('hidden');
+    this.progressBar = null;
+    if (kind === 'loading') {
+      this.progressBar = h('div', { class: 'progress' }, h('div', { style: 'width:0%' }));
+      this.pdfEmpty.replaceChildren(h('div', { class: 'spinner' }), h('b', null, 'Preparing TeX Live (WebAssembly)…'),
+        h('div', { class: 'small' }, 'The first run downloads the TeX distribution once (~130 MB); it is cached in your browser and later runs work offline.'), this.progressBar);
+    } else if (kind === 'failed') {
+      this.pdfEmpty.replaceChildren(h('b', null, 'No PDF yet'), h('div', null, 'The last compile failed. Open the logs to see the errors.'),
+        h('button', { class: 'btn', onclick: () => this.toggleLogs(true) }, 'Show logs'));
+    } else if (kind === 'engine-error') {
+      this.pdfEmpty.replaceChildren(h('b', null, 'The TeX engine could not start'), h('div', { class: 'small' }, detail),
+        h('div', { class: 'small' }, 'Make sure the WebAssembly assets are installed: run ', h('code', null, 'npm run assets'), ' and reload.'));
+    } else {
+      this.pdfEmpty.replaceChildren(h('div', { class: 'spinner' }), h('div', null, 'Compiling…'));
+    }
+  }
+
+  toggleLogs(force?: boolean) {
+    const show = force ?? this.logsEl.classList.contains('hidden');
+    this.logsEl.classList.toggle('hidden', !show);
+    if (show) this.renderLogs();
+  }
+
+  private logMode: 'diag' | 'raw' = 'diag';
+  private renderLogs() {
+    if (this.logsEl.classList.contains('hidden')) return;
+    const out = this.lastCompile;
+    const head = h('div', { class: 'pane-head' },
+      h('div', { class: 'tabs', style: 'margin:0;border:0' },
+        h('button', { class: this.logMode === 'diag' ? 'active' : '', onclick: () => { this.logMode = 'diag'; this.renderLogs(); } }, `Errors & warnings (${out?.diagnostics.length ?? 0})`),
+        h('button', { class: this.logMode === 'raw' ? 'active' : '', onclick: () => { this.logMode = 'raw'; this.renderLogs(); } }, 'Raw log')),
+      h('span', { class: 'grow' }),
+      h('button', { class: 'icon-btn', title: 'Download log', onclick: () => out && download('output.log', out.log, 'text/plain') }, '⤓'),
+      h('button', { class: 'icon-btn', onclick: () => this.toggleLogs(false) }, '✕'));
+    let body: HTMLElement;
+    if (!out) body = h('div', { class: 'pane-body muted', style: 'padding:10px' }, 'No compile yet.');
+    else if (this.logMode === 'raw') body = h('div', { class: 'pane-body' }, h('pre', { class: 'rawlog' }, out.log));
+    else body = h('div', { class: 'pane-body' }, out.diagnostics.length ? out.diagnostics.map((d) => diagRow(d, () => d.file && this.files.has(d.file) && this.openFile(d.file, d.line))) : h('div', { class: 'muted', style: 'padding:10px' }, '✓ No errors or warnings.'));
+    this.logsEl.replaceChildren(head, body);
+  }
+
+  // ---------- file tree ----------
+  renderTree() {
+    if (!this.treeEl || !this.project) return;
+    const paths = [...this.files.keys()].filter((p) => !p.startsWith('.overtheleaf/') && !p.endsWith('/.keep')).sort();
+    const dirs = new Set<string>();
+    for (const p of [...this.files.keys()]) { const parts = p.split('/'); for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join('/')); }
+    dirs.delete('.overtheleaf');
+    const peersByFile = new Map<string, string[]>();
+    for (const peer of this.collab?.peers() || []) if (!peer.self && peer.file) peersByFile.set(peer.file, [...(peersByFile.get(peer.file) || []), peer.color]);
+    const items: HTMLElement[] = [];
+    const walk = (dir: string, depth: number) => {
+      const childDirs = [...dirs].filter((d) => d.split('/').slice(0, -1).join('/') === dir && d !== dir).sort();
+      const childFiles = paths.filter((p) => p.split('/').slice(0, -1).join('/') === dir);
+      for (const d of childDirs) {
+        const open = this.expanded.has(d);
+        const el = h('div', {
+          class: 'tree-item', style: `padding-left:${8 + depth * 14}px`, draggable: 'true',
+          onclick: () => { open ? this.expanded.delete(d) : this.expanded.add(d); this.renderTree(); },
+          oncontextmenu: (e: MouseEvent) => { e.preventDefault(); this.treeMenu(e.currentTarget as HTMLElement, d, true); },
+          ondragstart: (e: DragEvent) => e.dataTransfer!.setData('text/otl-path', d),
+          ondragover: (e: DragEvent) => { e.preventDefault(); el.classList.add('drop'); },
+          ondragleave: () => el.classList.remove('drop'),
+          ondrop: (e: DragEvent) => { el.classList.remove('drop'); this.onDropFiles(e, d); },
+        }, h('span', { class: 'fi' }, open ? '▾' : '▸'), h('span', { class: 'fi' }, '📁'), h('span', { class: 'name' }, d.split('/').pop()!));
+        items.push(el);
+        if (open) walk(d, depth + 1);
+      }
+      for (const p of childFiles) {
+        const name = p.split('/').pop()!;
+        if (name === '.keep') continue;
+        const el = h('div', {
+          class: `tree-item ${p === this.current ? 'active' : ''}`, style: `padding-left:${8 + depth * 14 + 16}px`, draggable: 'true', title: p,
+          onclick: () => this.openFile(p),
+          oncontextmenu: (e: MouseEvent) => { e.preventDefault(); this.treeMenu(e.currentTarget as HTMLElement, p, false); },
+          ondragstart: (e: DragEvent) => e.dataTransfer!.setData('text/otl-path', p),
+        }, h('span', { class: 'fi' }, fileIcon(p)), h('span', { class: 'name' }, name),
+          ...(peersByFile.get(p) || []).map((c) => h('span', { class: 'peer-dot', style: `background:${c}` })),
+          p === this.project!.mainFile ? h('span', { class: 'main-mark', title: 'Main document' }, 'MAIN') : null,
+          h('button', { class: 'icon-btn', style: 'padding:0 4px', title: 'More', onclick: (e: Event) => { e.stopPropagation(); this.treeMenu(e.currentTarget as HTMLElement, p, false); } }, '⋯'));
+        items.push(el);
+      }
+    };
+    walk('', 0);
+    this.treeEl.replaceChildren(...items);
+  }
+
+  private treeMenu(anchor: HTMLElement, path: string, isDir: boolean) {
+    menu(anchor, [
+      ...(isDir ? [] : [{ label: 'Set as main document', disabled: !path.endsWith('.tex'), onClick: () => { this.updateProject({ mainFile: path }); this.renderTree(); this.renderOutline(); } }]),
+      { label: 'Rename / move…', onClick: async () => { const to = await promptDialog('Rename', 'New path', path); if (to && to !== path) this.renamePath(path, to.replace(/^\/+/, '')); } },
+      ...(isDir ? [{ label: 'New file here…', onClick: () => this.newFileDialog(path + '/') }] : [{ label: 'Download', onClick: () => download(path.split('/').pop()!, this.files.get(path) as BlobPart) }]),
+      '-',
+      { label: 'Delete', danger: true, onClick: async () => {
+        if (!(await confirmDialog('Delete', `Delete ${path}${isDir ? ' and everything inside it' : ''}?`, 'Delete', true))) return;
+        for (const p of [...this.files.keys()].filter((p) => p === path || p.startsWith(path + '/'))) await this.removeFile(p, 'ui');
+      } },
+    ]);
+  }
+
+  private async onDropFiles(e: DragEvent, dir: string) {
+    e.preventDefault();
+    e.stopPropagation();
+    const moved = e.dataTransfer?.getData('text/otl-path');
+    if (moved) {
+      const name = moved.split('/').pop()!;
+      const to = dir ? `${dir}/${name}` : name;
+      if (to !== moved && !to.startsWith(moved + '/')) this.renamePath(moved, to);
+      return;
+    }
+    if (e.dataTransfer?.files.length) await this.addUploadedFiles([...e.dataTransfer.files], dir);
+  }
+
+  async addUploadedFiles(list: File[], dir = '') {
+    for (const f of list) {
+      const path = (dir ? dir + '/' : '') + ((f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name);
+      if (f.name.toLowerCase().endsWith('.zip')) {
+        const { unzipSync } = await import('fflate');
+        const entries = unzipSync(new Uint8Array(await f.arrayBuffer()));
+        const names = Object.keys(entries).filter((n) => !n.endsWith('/') && !n.startsWith('__MACOSX'));
+        const common = commonPrefix(names);
+        for (const n of names) {
+          const p = (dir ? dir + '/' : '') + n.slice(common.length);
+          this.setFile(p, isTextPath(p) ? new TextDecoder().decode(entries[n]) : entries[n], 'ui');
+        }
+        continue;
+      }
+      this.setFile(path, isTextPath(path) ? await f.text() : new Uint8Array(await f.arrayBuffer()), 'ui');
+    }
+    toast(`Added ${list.length} file(s)`, 'success');
+  }
+
+  private async newFileDialog(prefix = '') {
+    const name = await promptDialog('New file', 'File name (folders with “/”)', prefix || 'chapter.tex', 'Create');
+    if (!name) return;
+    const p = name.replace(/^\/+/, '');
+    if (this.files.has(p)) return toast('That file already exists', 'error');
+    this.setFile(p, isTextPath(p) ? '' : new Uint8Array(), 'ui');
+    this.openFile(p);
+  }
+
+  private async newFolderDialog() {
+    const name = await promptDialog('New folder', 'Folder name', 'figures', 'Create');
+    if (!name) return;
+    const p = name.replace(/^\/+|\/+$/g, '');
+    this.setFile(`${p}/.keep`, '', 'ui');
+    this.expanded.add(p);
+    this.renderTree();
+  }
+
+  private uploadDialog() {
+    const input = h('input', { type: 'file', multiple: true, onchange: () => input.files && this.addUploadedFiles([...input.files]) });
+    input.click();
+  }
+
+  // ---------- outline ----------
+  private renderOutlineSoon = debounce(() => this.renderOutline(), 500);
+  private outlineItems: T.OutlineItem[] = [];
+  renderOutline() {
+    if (!this.outlineEl || !this.project) return;
+    this.outlineItems = T.outline(this.fileRecord(), this.project.mainFile);
+    const minLevel = Math.min(...this.outlineItems.map((i) => i.level), 9);
+    this.outlineEl.replaceChildren(...(this.outlineItems.length ? this.outlineItems.map((it, idx) =>
+      h('div', { class: 'outline-item', 'data-idx': idx, style: `padding-left:${8 + (it.level - minLevel) * 12}px`, title: `${it.file}:${it.line}`, onclick: () => this.openFile(it.file, it.line) }, it.title || '(untitled)'))
+      : [h('div', { class: 'muted small', style: 'padding:6px 10px' }, 'No sections yet')]));
+    this.highlightOutline();
+  }
+  private highlightOutline() {
+    if (!this.current || !this.outlineEl) return;
+    const line = this.editor.cursorLine();
+    let cur = -1;
+    this.outlineItems.forEach((it, i) => { if (it.file === this.current && it.line <= line) cur = i; });
+    this.outlineEl.querySelectorAll('.outline-item').forEach((el, i) => el.classList.toggle('current', i === cur));
+  }
+
+  // ---------- drawers ----------
+  toggleDrawer(kind: DrawerKind) {
+    this.drawer = this.drawer === kind ? null : kind;
+    this.drawerEl.classList.toggle('hidden', !this.drawer);
+    this.hooks.drawer?.(this.drawer);
+  }
+  get drawerElement() { return this.drawerEl; }
+
+  // ---------- insert helpers ----------
+  private symbolPalette() {
+    import('./latex-data').then(({ SYMBOLS }) => {
+      const body = h('div', null, ...Object.entries(SYMBOLS).map(([group, syms]) => h('div', { style: 'margin-bottom:12px' },
+        h('div', { class: 'small muted', style: 'margin-bottom:4px;font-weight:600' }, group),
+        h('div', { class: 'symbol-grid' }, syms.map(([ch, cmd]) => h('button', { title: cmd, onclick: () => { this.editor.insert(cmd + (/[a-zA-Z]$/.test(cmd) ? ' ' : '')); m.close(); } }, ch))))));
+      const m = modal('Symbols', body, [], { wide: true });
+    });
+  }
+
+  private insertFigure() {
+    const imgs = [...this.files.keys()].filter((f) => /\.(png|jpe?g|pdf|eps|svg)$/i.test(f));
+    const sel = h('select', { class: 'input' }, h('option', { value: '' }, '(placeholder)'), imgs.map((i) => h('option', { value: i }, i)));
+    const cap = h('input', { class: 'input', value: 'Caption' });
+    const label = h('input', { class: 'input', value: 'fig:my-figure' });
+    const width = h('input', { class: 'input', value: '0.8\\linewidth' });
+    modal('Insert figure', h('div', null,
+      h('label', { class: 'field' }, h('span', null, 'Image (upload images via the file tree first)'), sel),
+      h('label', { class: 'field' }, h('span', null, 'Caption'), cap),
+      h('label', { class: 'field' }, h('span', null, 'Label'), label),
+      h('label', { class: 'field' }, h('span', null, 'Width'), width)), [
+      { label: 'Cancel' },
+      { label: 'Insert', primary: true, onClick: () => this.editor.insert(`\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=${width.value}]{${sel.value || 'example-image'}}\n  \\caption{${cap.value}}\n  \\label{${label.value}}\n\\end{figure}\n`) },
+    ]);
+  }
+
+  private insertTable() {
+    const rows = h('input', { class: 'input', type: 'number', value: '3', min: '1' });
+    const cols = h('input', { class: 'input', type: 'number', value: '3', min: '1' });
+    modal('Insert table', h('div', { class: 'row' }, h('label', { class: 'field grow' }, h('span', null, 'Rows'), rows), h('label', { class: 'field grow' }, h('span', null, 'Columns'), cols)), [
+      { label: 'Cancel' },
+      { label: 'Insert', primary: true, onClick: () => {
+        const r = Math.max(1, +rows.value), c = Math.max(1, +cols.value);
+        const line = (cells: string[]) => '    ' + cells.join(' & ') + ' \\\\';
+        const body = [line(Array.from({ length: c }, (_, i) => `Header ${i + 1}`)), '    \\hline',
+          ...Array.from({ length: r - 1 }, (_, ri) => line(Array.from({ length: c }, (_, ci) => `Cell ${ri + 1}.${ci + 1}`)))];
+        this.editor.insert(`\\begin{table}[htbp]\n  \\centering\n  \\begin{tabular}{${'l'.repeat(c)}}\n    \\hline\n${body.join('\n')}\n    \\hline\n  \\end{tabular}\n  \\caption{Caption}\n  \\label{tab:my-table}\n\\end{table}\n`);
+      } },
+    ]);
+  }
+
+  private insertRef() {
+    const files = this.fileRecord();
+    const ls = T.labels(files), keys = T.citeKeys(files);
+    const q = h('input', { class: 'input', placeholder: 'Filter…' });
+    const list = h('div', { class: 'repo-list' });
+    const render = () => {
+      const f = q.value.toLowerCase();
+      list.replaceChildren(
+        ...ls.filter((l) => l.toLowerCase().includes(f)).map((l) => h('div', { class: 'list-item', onclick: () => { this.editor.insert(`\\ref{${l}}`); m.close(); } }, '🏷 ', l)),
+        ...keys.filter((k) => (k.key + (k.info || '')).toLowerCase().includes(f)).map((k) => h('div', { class: 'list-item', onclick: () => { this.editor.insert(`\\cite{${k.key}}`); m.close(); } }, '📚 ', k.key, h('div', { class: 'meta' }, k.info || ''))));
+      if (!list.children.length) list.append(h('div', { class: 'muted', style: 'padding:10px' }, 'No labels or bibliography entries found.'));
+    };
+    q.oninput = render;
+    render();
+    const m = modal('Insert reference or citation', h('div', null, q, h('div', { style: 'height:8px' }), list), [], { wide: false });
+  }
+
+  private async commentOnLine() {
+    if (!this.current || typeof this.files.get(this.current) !== 'string') return;
+    const line = this.editor.cursorLine();
+    const text = await promptDialog('Add comment', `Comment on ${this.current}, line ${line}`, '', 'Comment');
+    if (!text) return;
+    this.addComment(this.current, line, text);
+    if (this.drawer !== 'comments') this.toggleDrawer('comments'); else this.hooks.drawer?.('comments');
+  }
+
+  // ---------- menus ----------
+  private compileMenu(anchor: HTMLElement) {
+    const s = settings.get();
+    const p = this.project!;
+    menu(anchor, [
+      { label: 'pdfLaTeX', checked: p.engine === 'pdflatex', onClick: () => { this.updateProject({ engine: 'pdflatex' }); this.compile(); } },
+      { label: 'XeLaTeX', checked: p.engine === 'xelatex', onClick: () => { this.updateProject({ engine: 'xelatex' }); this.compile(); } },
+      { label: 'LuaLaTeX', checked: p.engine === 'lualatex', onClick: () => { this.updateProject({ engine: 'lualatex' }); this.compile(); } },
+      '-',
+      { label: 'Auto-compile while typing', checked: s.autoCompile, onClick: () => settings.set({ autoCompile: !s.autoCompile }) },
+      { label: 'Draft mode (faster, no images)', checked: s.draftMode, onClick: () => { settings.set({ draftMode: !s.draftMode }); this.compile(); } },
+      '-',
+      { label: `Main document: ${p.mainFile}`, onClick: async () => {
+        const choices = [...this.files.keys()].filter((f) => f.endsWith('.tex'));
+        const v = await promptDialog('Main document', `One of: ${choices.join(', ')}`, p.mainFile);
+        if (v && this.files.has(v)) { this.updateProject({ mainFile: v }); this.renderTree(); this.compile(); }
+      } },
+    ]);
+  }
+
+  private exportMenu(anchor: HTMLElement) {
+    menu(anchor, [
+      { label: 'Download PDF', disabled: !this.lastCompile?.pdf, onClick: () => this.downloadPdf() },
+      { label: 'Download source (.zip)', onClick: () => this.downloadZip() },
+      { label: 'Download log', disabled: !this.lastCompile, onClick: () => download('output.log', this.lastCompile!.log, 'text/plain') },
+      { label: 'Word count (whole project)…', onClick: () => this.wordCountDialog() },
+    ]);
+  }
+
+  downloadPdf() {
+    if (!this.lastCompile?.pdf) return toast('Compile first', 'info');
+    download(`${this.project!.name.replace(/[^\w.-]+/g, '_')}.pdf`, this.lastCompile.pdf as BlobPart, 'application/pdf');
+  }
+
+  async downloadZip() {
+    const { zipSync } = await import('fflate');
+    const entries: Record<string, Uint8Array> = {};
+    for (const [p, c] of this.files) if (!p.startsWith('.overtheleaf/')) entries[p] = typeof c === 'string' ? new TextEncoder().encode(c) : c;
+    download(`${this.project!.name.replace(/[^\w.-]+/g, '_')}.zip`, zipSync(entries) as BlobPart, 'application/zip');
+  }
+
+  private wordCountDialog() {
+    const files = this.fileRecord();
+    const rows = Object.entries(files).filter(([p, c]) => p.endsWith('.tex') && typeof c === 'string').map(([p, c]) => [p, T.wordCount(c as string)] as const);
+    const total = rows.reduce((a, [, w]) => ({ words: a.words + w.words, headers: a.headers + w.headers, math: a.math + w.math }), { words: 0, headers: 0, math: 0 });
+    modal('Word count', h('div', null,
+      h('p', null, h('b', null, `${total.words} words`), ` · ${total.headers} headings · ${total.math} maths blocks`),
+      h('table', { style: 'width:100%;font-size:13px' }, rows.map(([p, w]) => h('tr', null, h('td', null, p), h('td', { style: 'text-align:right' }, `${w.words}`)))),
+      h('p', { class: 'small muted' }, 'Approximation: counts text between \\begin{document} and \\end{document}, excluding commands, maths, figures and tables.')), [{ label: 'Close' }]);
+  }
+
+  private async renameProject() {
+    const n = await promptDialog('Rename project', 'Name', this.project!.name, 'Rename');
+    if (n) this.updateProject({ name: n });
+  }
+}
+
+// ---------- small view helpers ----------
+export interface Dialogs { share(): void; github(): void; folder(): void; settings(): void }
+
+function diagRow(d: Diagnostic, onClick: () => void) {
+  return h('div', { class: `diag ${d.severity}`, onclick: onClick },
+    h('span', { class: 'sev' }, d.severity === 'info' ? 'box' : d.severity),
+    h('div', { class: 'grow' }, h('div', null, d.message), h('div', { class: 'small muted' }, [d.file, d.line].filter(Boolean).join(':')), d.context ? h('pre', null, d.context) : null));
+}
+
+function fileIcon(p: string) {
+  if (p.endsWith('.tex')) return '𝑇';
+  if (p.endsWith('.bib')) return '📚';
+  if (/\.(png|jpe?g|gif|svg|webp|eps)$/i.test(p)) return '🖼';
+  if (p.endsWith('.pdf')) return '📕';
+  if (/\.(sty|cls|bst)$/.test(p)) return '⚙';
+  return '📄';
+}
+
+function commonPrefix(names: string[]) {
+  if (!names.length) return '';
+  const first = names[0].split('/');
+  let i = 0;
+  while (i < first.length - 1 && names.every((n) => n.split('/')[i] === first[i])) i++;
+  return i ? first.slice(0, i).join('/') + '/' : '';
+}
+
+function splitter(prev: HTMLElement, _side: 'left') {
+  const el = h('div', { class: 'splitter' });
+  el.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    el.classList.add('drag');
+    const startX = e.clientX, startW = prev.getBoundingClientRect().width;
+    document.body.style.cursor = 'col-resize';
+    const move = (ev: MouseEvent) => { prev.style.flex = '0 0 auto'; prev.style.width = `${Math.max(120, startW + ev.clientX - startX)}px`; };
+    const up = () => { el.classList.remove('drag'); document.body.style.cursor = ''; document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); };
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up);
+  });
+  return el;
+}
+
+export function leafLogo() {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 64 64');
+  s.innerHTML = '<path d="M8 56C8 24 28 8 56 8c0 28-16 48-48 48z" fill="var(--accent)"/><path d="M14 50 44 20" stroke="var(--accent-fg)" stroke-width="3"/>';
+  return s;
+}
+
+export function githubMark() {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 16 16');
+  s.setAttribute('width', '14');
+  s.setAttribute('height', '14');
+  s.style.verticalAlign = '-2px';
+  s.innerHTML = '<path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/>';
+  return s;
+}
+
+export { initEngine };

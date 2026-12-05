@@ -1,0 +1,21 @@
+{
+  "name": "over-the-leaf-bridge",
+  "version": "1.0.0",
+  "description": "MCP server that lets local agents drive the Over-The-Leaf LaTeX editor",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "ws": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "bin": {
+    "over-the-leaf-bridge": "server.js"
+  }
+}

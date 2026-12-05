@@ -1,0 +1,368 @@
+import { EditorState, EditorSelection, Compartment, StateEffect, StateField, RangeSet, type Extension } from '@codemirror/state';
+import {
+  EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection,
+  dropCursor, rectangularSelection, crosshairCursor, highlightSpecialChars, gutter, GutterMarker,
+} from '@codemirror/view';
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import {
+  StreamLanguage, syntaxHighlighting, HighlightStyle, bracketMatching, foldGutter, foldKeymap,
+  foldService, indentOnInput,
+} from '@codemirror/language';
+import { stex } from '@codemirror/legacy-modes/mode/stex';
+import { searchKeymap, highlightSelectionMatches, openSearchPanel } from '@codemirror/search';
+import {
+  autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, snippetCompletion,
+  type CompletionContext, type CompletionResult, type Completion,
+} from '@codemirror/autocomplete';
+import { lintGutter, setDiagnostics, type Diagnostic as CMDiagnostic } from '@codemirror/lint';
+import { tags as t } from '@lezer/highlight';
+import { vim } from '@replit/codemirror-vim';
+import { emacs } from '@replit/codemirror-emacs';
+import { yCollab } from 'y-codemirror.next';
+import type * as Y from 'yjs';
+import type { Awareness } from 'y-protocols/awareness';
+import { settings, type Settings } from './store';
+import type { Diagnostic } from './compiler';
+import { COMMANDS, ENVIRONMENTS, PACKAGES } from './latex-data';
+
+// ---------- languages ----------
+const latexLang = StreamLanguage.define(stex);
+
+const bibtexLang = StreamLanguage.define<{ inEntry: boolean }>({
+  name: 'bibtex',
+  startState: () => ({ inEntry: false }),
+  token(stream, state) {
+    if (stream.eatSpace()) return null;
+    if (stream.match(/^%.*/)) return 'comment';
+    if (stream.match(/^@\w+/)) { state.inEntry = true; return 'keyword'; }
+    if (stream.match(/^\w[\w-]*(?=\s*=)/)) return 'propertyName';
+    if (stream.match(/^\d+/)) return 'number';
+    if (stream.match(/^"(?:[^"\\]|\\.)*"/)) return 'string';
+    if (stream.match(/^\\[a-zA-Z]+/)) return 'tag';
+    if (stream.match(/^[{}]/)) return 'bracket';
+    if (stream.match(/^[^\s,{}=]+(?=\s*,)/) && state.inEntry) return 'atom';
+    stream.next();
+    return null;
+  },
+});
+
+const highlight = HighlightStyle.define([
+  { tag: [t.tagName, t.keyword], color: 'var(--syn-cmd)' },
+  { tag: [t.atom, t.special(t.variableName)], color: 'var(--syn-env)' },
+  { tag: [t.string], color: 'var(--syn-string)' },
+  { tag: [t.number], color: 'var(--syn-num)' },
+  { tag: [t.comment], color: 'var(--syn-comment)', fontStyle: 'italic' },
+  { tag: [t.bracket], color: 'var(--syn-brace)' },
+  { tag: [t.propertyName], color: 'var(--syn-key)' },
+  { tag: [t.invalid], color: 'var(--danger)' },
+  { tag: [t.heading], fontWeight: 'bold' },
+]);
+
+const baseTheme = EditorView.theme({
+  '&': { height: '100%', backgroundColor: 'var(--bg)', color: 'var(--fg)' },
+  '.cm-content': { caretColor: 'var(--cursor)' },
+  '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--cursor)', borderLeftWidth: '2px' },
+  '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': { backgroundColor: 'var(--sel) !important' },
+  '.cm-activeLine': { backgroundColor: 'var(--line)' },
+  '.cm-gutters': { backgroundColor: 'var(--bg-2)', color: 'var(--fg-2)', borderRight: '1px solid var(--border)' },
+  '.cm-activeLineGutter': { backgroundColor: 'var(--bg-3)' },
+  '.cm-panels': { backgroundColor: 'var(--bg-2)', color: 'var(--fg)' },
+  '.cm-tooltip': { backgroundColor: 'var(--panel)', border: '1px solid var(--border)', color: 'var(--fg)' },
+  '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' },
+  '.cm-searchMatch': { backgroundColor: 'color-mix(in srgb, var(--warn) 35%, transparent)' },
+  '.cm-matchingBracket': { backgroundColor: 'var(--bg-3)', outline: '1px solid var(--fg-2)' },
+  '.cm-foldPlaceholder': { backgroundColor: 'var(--bg-3)', border: 'none', color: 'var(--fg-2)' },
+});
+
+// ---------- folding: \begin...\end and sectioning ----------
+const SECTION_LEVEL: Record<string, number> = { part: 0, chapter: 1, section: 2, subsection: 3, subsubsection: 4, paragraph: 5 };
+const latexFold = foldService.of((state, from, to) => {
+  const line = state.doc.lineAt(from);
+  const text = line.text;
+  const begin = /\\begin\{([^}]+)\}/.exec(text);
+  if (begin && !text.includes(`\\end{${begin[1]}}`)) {
+    let depth = 0;
+    for (let n = line.number + 1; n <= state.doc.lines; n++) {
+      const l = state.doc.line(n).text;
+      if (l.includes(`\\begin{${begin[1]}}`)) depth++;
+      if (l.includes(`\\end{${begin[1]}}`)) {
+        if (depth === 0) return n - 1 > line.number ? { from: to, to: state.doc.line(n - 1).to } : null;
+        depth--;
+      }
+    }
+  }
+  const sec = /^\s*\\(part|chapter|section|subsection|subsubsection|paragraph)\*?[[{]/.exec(text);
+  if (sec) {
+    const level = SECTION_LEVEL[sec[1]];
+    let end = state.doc.lines;
+    for (let n = line.number + 1; n <= state.doc.lines; n++) {
+      const m = /^\s*\\(part|chapter|section|subsection|subsubsection|paragraph)\*?[[{]|^\s*\\end\{document\}/.exec(state.doc.line(n).text);
+      if (m && (m[1] === undefined || SECTION_LEVEL[m[1]] <= level)) { end = n - 1; break; }
+    }
+    if (end > line.number) return { from: to, to: state.doc.line(end).to };
+  }
+  return null;
+});
+
+// ---------- comment markers in gutter ----------
+const setCommentLines = StateEffect.define<number[]>();
+class CommentMarker extends GutterMarker {
+  toDOM() {
+    const s = document.createElement('span');
+    s.textContent = '💬';
+    s.className = 'cm-comment-marker';
+    return s;
+  }
+}
+const commentMarker = new CommentMarker();
+const commentField = StateField.define<RangeSet<GutterMarker>>({
+  create: () => RangeSet.empty,
+  update(value, tr) {
+    value = value.map(tr.changes);
+    for (const e of tr.effects) {
+      if (e.is(setCommentLines)) {
+        const ranges = e.value
+          .filter((n) => n >= 1 && n <= tr.state.doc.lines)
+          .sort((a, b) => a - b)
+          .map((n) => commentMarker.range(tr.state.doc.line(n).from));
+        value = RangeSet.of(ranges, true);
+      }
+    }
+    return value;
+  },
+});
+
+// ---------- autocompletion ----------
+export interface CompletionSources {
+  labels(): string[];
+  citeKeys(): { key: string; info?: string }[];
+  files(): string[];
+}
+
+function latexCompletions(src: CompletionSources) {
+  const cmdOptions: Completion[] = COMMANDS.map(([c, detail]) => {
+    if (c.includes('{}') || c.includes('[]')) {
+      let i = 0;
+      const tpl = c.replace(/\{\}|\[\]/g, (m) => (m === '{}' ? `{\${${++i}}}` : `[\${${++i}}]`));
+      return snippetCompletion('\\' + tpl, { label: '\\' + c.replace(/\{\}/g, '{…}').replace(/\[\]/g, '[…]'), detail, type: 'keyword' });
+    }
+    return { label: '\\' + c, detail, type: 'keyword' };
+  });
+  const envOptions = (env: string): Completion =>
+    snippetCompletion(`\\begin{${env}}\n\t\${}\n\\end{${env}}`, { label: `\\begin{${env}}`, type: 'class', boost: -1 });
+
+  return (ctx: CompletionContext): CompletionResult | null => {
+    // Argument completions: \ref{..}, \cite{..}, \input{..}, \usepackage{..}, \begin{..}
+    const arg = ctx.matchBefore(/\\([a-zA-Z]+\*?)(?:\[[^\]]*\])*\{([^}]*)$/);
+    if (arg) {
+      const cmd = /\\([a-zA-Z]+)/.exec(arg.text)![1];
+      const inner = arg.text.slice(arg.text.lastIndexOf('{') + 1);
+      const lastComma = inner.lastIndexOf(',');
+      const from = arg.to - inner.length + (lastComma + 1);
+      let options: Completion[] | null = null;
+      if (/^(c|C)?ref$|^(eq|page|auto|name|v|V)ref$|^cpageref$|^labelcref$/.test(cmd))
+        options = src.labels().map((l) => ({ label: l, type: 'variable' }));
+      else if (/cite|^nocite$/i.test(cmd))
+        options = src.citeKeys().map((k) => ({ label: k.key, info: k.info, type: 'text' }));
+      else if (/^(input|include|includeonly|subfile)$/.test(cmd))
+        options = src.files().filter((f) => f.endsWith('.tex')).map((f) => ({ label: cmd === 'input' ? f : f.replace(/\.tex$/, ''), type: 'text' }));
+      else if (cmd === 'includegraphics')
+        options = src.files().filter((f) => /\.(png|jpe?g|pdf|eps|svg|gif)$/i.test(f)).map((f) => ({ label: f, type: 'text' }));
+      else if (/^(bibliography|addbibresource)$/.test(cmd))
+        options = src.files().filter((f) => f.endsWith('.bib')).map((f) => ({ label: cmd === 'bibliography' ? f.replace(/\.bib$/, '') : f, type: 'text' }));
+      else if (/^(usepackage|RequirePackage)$/.test(cmd))
+        options = PACKAGES.map((p) => ({ label: p, type: 'namespace' }));
+      else if (/^(begin|end)$/.test(cmd))
+        options = ENVIRONMENTS.map((e) => ({ label: e, type: 'class' }));
+      if (options) return { from, options, validFor: /^[^},]*$/ };
+    }
+    const word = ctx.matchBefore(/\\[a-zA-Z]*/);
+    if (!word || (word.from === word.to && !ctx.explicit)) return null;
+    return { from: word.from, options: [...cmdOptions, ...ENVIRONMENTS.map(envOptions)], validFor: /^\\[a-zA-Z]*$/ };
+  };
+}
+
+// ---------- the editor ----------
+export class Editor {
+  view: EditorView;
+  path: string | null = null;
+  private states = new Map<string, EditorState>();
+  private comp = {
+    lang: new Compartment(), keymap: new Compartment(), wrap: new Compartment(), font: new Compartment(),
+    spell: new Compartment(), ac: new Compartment(), brackets: new Compartment(), numbers: new Compartment(),
+    readonly: new Compartment(), collab: new Compartment(),
+  };
+  onChange: (path: string, content: string) => void = () => {};
+  onCursor: (path: string, line: number) => void = () => {};
+
+  constructor(parent: HTMLElement, private sources: CompletionSources) {
+    this.view = new EditorView({ parent, state: EditorState.create({ doc: '', extensions: this.extensions(false) }) });
+    settings.on((_s, changed) => this.applySettings(changed));
+  }
+
+  private extensions(readOnly: boolean, collab?: Extension): Extension[] {
+    const s = settings.get();
+    return [
+      this.comp.keymap.of(this.keymapFor(s)),
+      this.comp.numbers.of(s.lineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : []),
+      gutter({ class: 'cm-comment-gutter', markers: (v) => v.state.field(commentField) }),
+      commentField,
+      foldGutter(),
+      lintGutter(),
+      highlightSpecialChars(),
+      history(),
+      drawSelection(),
+      dropCursor(),
+      EditorState.allowMultipleSelections.of(true),
+      indentOnInput(),
+      syntaxHighlighting(highlight),
+      bracketMatching(),
+      this.comp.brackets.of(s.closeBrackets ? closeBrackets() : []),
+      this.comp.ac.of(s.autocomplete ? autocompletion({ override: [latexCompletions(this.sources)], activateOnTyping: true }) : []),
+      rectangularSelection(),
+      crosshairCursor(),
+      highlightActiveLine(),
+      highlightSelectionMatches(),
+      latexFold,
+      keymap.of([
+        ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap,
+        ...completionKeymap, indentWithTab,
+        { key: 'Mod-b', run: (v) => wrapSelection(v, '\\textbf{', '}') },
+        { key: 'Mod-i', run: (v) => wrapSelection(v, '\\textit{', '}') },
+        { key: 'Mod-/', run: toggleComment },
+      ]),
+      this.comp.lang.of(latexLang),
+      this.comp.wrap.of(s.lineWrap ? EditorView.lineWrapping : []),
+      this.comp.font.of(fontTheme(s)),
+      this.comp.spell.of(EditorView.contentAttributes.of({ spellcheck: String(s.spellcheck), autocorrect: 'off', autocapitalize: 'off' })),
+      this.comp.readonly.of(EditorState.readOnly.of(readOnly)),
+      this.comp.collab.of(collab || []),
+      baseTheme,
+      EditorView.updateListener.of((u) => {
+        if (!this.path) return;
+        if (u.docChanged) this.onChange(this.path, u.state.doc.toString());
+        if (u.selectionSet || u.docChanged) this.onCursor(this.path, u.state.doc.lineAt(u.state.selection.main.head).number);
+      }),
+    ];
+  }
+
+  private keymapFor(s: Settings): Extension {
+    return s.keymap === 'vim' ? vim() : s.keymap === 'emacs' ? emacs() : [];
+  }
+
+  private applySettings(changed: (keyof Settings)[]) {
+    const s = settings.get();
+    const effects: StateEffect<unknown>[] = [];
+    if (changed.includes('keymap')) effects.push(this.comp.keymap.reconfigure(this.keymapFor(s)));
+    if (changed.includes('lineWrap')) effects.push(this.comp.wrap.reconfigure(s.lineWrap ? EditorView.lineWrapping : []));
+    if (changed.includes('fontSize') || changed.includes('fontFamily')) effects.push(this.comp.font.reconfigure(fontTheme(s)));
+    if (changed.includes('spellcheck')) effects.push(this.comp.spell.reconfigure(EditorView.contentAttributes.of({ spellcheck: String(s.spellcheck) })));
+    if (changed.includes('autocomplete')) effects.push(this.comp.ac.reconfigure(s.autocomplete ? autocompletion({ override: [latexCompletions(this.sources)] }) : []));
+    if (changed.includes('closeBrackets')) effects.push(this.comp.brackets.reconfigure(s.closeBrackets ? closeBrackets() : []));
+    if (changed.includes('lineNumbers')) effects.push(this.comp.numbers.reconfigure(s.lineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : []));
+    if (effects.length) this.view.dispatch({ effects });
+    this.states.clear(); // cached states have stale config; history is lost only for background files
+  }
+
+  /** Open a file. When `ytext` is given the document is bound to a shared Yjs text (live collaboration). */
+  open(path: string, content: string, opts: { readOnly?: boolean; ytext?: Y.Text; awareness?: Awareness } = {}) {
+    if (this.path) this.states.set(this.path, this.view.state);
+    this.path = null; // suppress onChange while swapping
+    let state: EditorState | undefined;
+    if (opts.ytext) {
+      state = EditorState.create({ doc: opts.ytext.toString(), extensions: this.extensions(!!opts.readOnly, yCollab(opts.ytext, opts.awareness || null)) });
+    } else {
+      const cached = this.states.get(path);
+      state = cached && cached.doc.toString() === content ? cached
+        : EditorState.create({ doc: content, extensions: this.extensions(!!opts.readOnly) });
+    }
+    this.view.setState(state);
+    this.view.dispatch({ effects: this.comp.lang.reconfigure(path.endsWith('.bib') ? bibtexLang : /\.(tex|sty|cls|ltx|dtx|bbl|def)$/.test(path) ? latexLang : []) });
+    this.path = path;
+  }
+
+  forget(path: string) { this.states.delete(path); }
+  dropCache() { this.states.clear(); }
+
+  /** Replace the document content (external change, e.g. an agent or the local folder). Keeps the cursor near where it was. */
+  replaceContent(content: string) {
+    const cur = this.view.state.doc.toString();
+    if (cur === content) return;
+    // Minimal diff: common prefix/suffix.
+    let a = 0;
+    while (a < cur.length && a < content.length && cur[a] === content[a]) a++;
+    let b = 0;
+    while (b < cur.length - a && b < content.length - a && cur[cur.length - 1 - b] === content[content.length - 1 - b]) b++;
+    const path = this.path;
+    this.path = null;
+    this.view.dispatch({ changes: { from: a, to: cur.length - b, insert: content.slice(a, content.length - b) } });
+    this.path = path;
+  }
+
+  content() { return this.view.state.doc.toString(); }
+
+  gotoLine(line: number, focus = true) {
+    const doc = this.view.state.doc;
+    const l = doc.line(Math.max(1, Math.min(line, doc.lines)));
+    this.view.dispatch({ selection: { anchor: l.from }, effects: EditorView.scrollIntoView(l.from, { y: 'center' }) });
+    if (focus) this.view.focus();
+  }
+
+  cursorLine() { return this.view.state.doc.lineAt(this.view.state.selection.main.head).number; }
+
+  selectionText() { const r = this.view.state.selection.main; return this.view.state.sliceDoc(r.from, r.to); }
+
+  setDiagnostics(diags: Diagnostic[]) {
+    const doc = this.view.state.doc;
+    const list: CMDiagnostic[] = diags.filter((d) => d.line).map((d) => {
+      const l = doc.line(Math.min(Math.max(1, d.line!), doc.lines));
+      return { from: l.from, to: l.to, severity: d.severity, message: d.message };
+    });
+    this.view.dispatch(setDiagnostics(this.view.state, list));
+  }
+
+  setCommentLines(lines: number[]) { this.view.dispatch({ effects: setCommentLines.of(lines) }); }
+
+  wrap(before: string, after: string) { wrapSelection(this.view, before, after); this.view.focus(); }
+
+  insert(text: string) {
+    const r = this.view.state.selection.main;
+    this.view.dispatch({ changes: { from: r.from, to: r.to, insert: text }, selection: { anchor: r.from + text.length } });
+    this.view.focus();
+  }
+
+  search() { openSearchPanel(this.view); }
+  focus() { this.view.focus(); }
+}
+
+function fontTheme(s: Settings) {
+  return EditorView.theme({ '&': { fontSize: `${s.fontSize}px` }, '.cm-scroller': { fontFamily: s.fontFamily, lineHeight: '1.55' } });
+}
+
+function wrapSelection(view: EditorView, before: string, after: string) {
+  view.dispatch(view.state.changeByRange((r) => ({
+    changes: [{ from: r.from, insert: before }, { from: r.to, insert: after }],
+    range: EditorSelection.range(r.from + before.length, r.to + before.length),
+  })));
+  return true;
+}
+
+function toggleComment(view: EditorView) {
+  const { state } = view;
+  const lines = new Set<number>();
+  for (const r of state.selection.ranges) {
+    for (let n = state.doc.lineAt(r.from).number; n <= state.doc.lineAt(r.to).number; n++) lines.add(n);
+  }
+  const ls = [...lines].map((n) => state.doc.line(n));
+  const allCommented = ls.every((l) => /^\s*%/.test(l.text) || !l.text.trim());
+  view.dispatch({
+    changes: ls.filter((l) => l.text.trim()).map((l) => {
+      if (allCommented) {
+        const i = l.text.indexOf('%');
+        return { from: l.from + i, to: l.from + i + (l.text[i + 1] === ' ' ? 2 : 1) };
+      }
+      return { from: l.from, insert: '% ' };
+    }),
+  });
+  return true;
+}

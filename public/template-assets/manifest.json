@@ -1,0 +1,106 @@
+{
+ "ieeetran": [
+  "IEEEtran.bst",
+  "IEEEtran.cls",
+  "IEEEtranN.bst",
+  "IEEEtranS.bst",
+  "IEEEtranSA.bst",
+  "IEEEtranSN.bst",
+  "IEEEtrantools.sty"
+ ],
+ "acmart": [
+  "ACM-Reference-Format.bst",
+  "acmart.cls",
+  "acmauthoryear.bbx",
+  "acmauthoryear.cbx",
+  "acmdatamodel.dbx",
+  "acmnumeric.bbx",
+  "acmnumeric.cbx"
+ ],
+ "llncs": [
+  "llncs.cls",
+  "splncs04.bst"
+ ],
+ "elsarticle": [
+  "elsarticle-harv.bst",
+  "elsarticle-num-names.bst",
+  "elsarticle-num.bst",
+  "elsarticle.cls"
+ ],
+ "revtex": [
+  "aapm4-2.rtx",
+  "aapmrev4-2.bst",
+  "aip4-2.rtx",
+  "aipauth4-2.bst",
+  "aipnum4-2.bst",
+  "aps10pt4-2.rtx",
+  "aps11pt4-2.rtx",
+  "aps12pt4-2.rtx",
+  "aps4-2.rtx",
+  "apsrev4-2.bst",
+  "apsrmp4-2.bst",
+  "apsrmp4-2.rtx",
+  "ltxdocext.sty",
+  "ltxfront.sty",
+  "ltxgrid.sty",
+  "ltxutil.sty",
+  "revsymb4-2.sty",
+  "revtex4-2.cls",
+  "sor4-2.rtx"
+ ],
+ "mnras": [
+  "mnras.bst",
+  "mnras.cls"
+ ],
+ "aastex": [
+  "aasjournalv7.bst",
+  "aastex701.cls"
+ ],
+ "jmlr": [
+  "jmlr.cls",
+  "jmlrbook.cls",
+  "jmlrutils.sty"
+ ],
+ "algorithm2e": [
+  "algorithm2e.sty"
+ ],
+ "mhchem": [
+  "hpstatement-bg.inc.sty",
+  "hpstatement-cs.inc.sty",
+  "hpstatement-da.inc.sty",
+  "hpstatement-de.inc.sty",
+  "hpstatement-el.inc.sty",
+  "hpstatement-en.inc.sty",
+  "hpstatement-es.inc.sty",
+  "hpstatement-et.inc.sty",
+  "hpstatement-fi.inc.sty",
+  "hpstatement-fr.inc.sty",
+  "hpstatement-ga.inc.sty",
+  "hpstatement-hr.inc.sty",
+  "hpstatement-hu.inc.sty",
+  "hpstatement-it.inc.sty",
+  "hpstatement-lt.inc.sty",
+  "hpstatement-lv.inc.sty",
+  "hpstatement-mt.inc.sty",
+  "hpstatement-nl.inc.sty",
+  "hpstatement-pl.inc.sty",
+  "hpstatement-pt.inc.sty",
+  "hpstatement-ro.inc.sty",
+  "hpstatement-sk.inc.sty",
+  "hpstatement-sl.inc.sty",
+  "hpstatement-sv.inc.sty",
+  "hpstatement.sty",
+  "mhchem.sty",
+  "rsphrase.sty"
+ ],
+ "chemgreek": [
+  "chemgreek.sty"
+ ],
+ "simplekv": [
+  "simplekv.sty",
+  "simplekv.tex"
+ ],
+ "physics": [
+  "physics.sty"
+ ]
+}

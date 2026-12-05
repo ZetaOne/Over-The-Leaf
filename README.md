@@ -1,0 +1,129 @@
+# 🍃 Over-The-Leaf
+
+A **local-first, open-source LaTeX editor** in the spirit of Overleaf. TeX Live 2026
+runs **inside your browser as WebAssembly**, so your documents and the compilation stay
+on your computer. Nothing is uploaded unless you push to GitHub or start a
+peer-to-peer live session.
+
+## Features
+
+| | |
+|---|---|
+| **Compile in the browser** | pdfLaTeX, XeLaTeX, LuaLaTeX, plus BibTeX, Biber (BibLaTeX) and makeindex, using [texlyre-busytex](https://github.com/TeXlyre/texlyre-busytex) (TeX Live 2026 → WASM) in a Web Worker. Works offline after the first download. |
+| **Editor** | CodeMirror 6 with LaTeX/BibTeX highlighting; autocomplete for commands, environments, `\ref`, `\cite` (from your .bib), `\input` and `\includegraphics`; folding of environments and sections; find & replace; spell check; Vim/Emacs keybindings; formatting toolbar; symbol palette; figure/table/reference inserters. |
+| **PDF preview** | pdf.js with zoom, fit width/page, selectable text and dark mode. |
+| **SyncTeX** | Double-click the PDF to jump to the source line; **→ PDF** (Ctrl+Alt+→) goes from source to PDF. |
+| **Errors** | Parsed log with errors, warnings and bad boxes, each linked to file and line; inline markers in the editor; raw log. |
+| **Projects** | Multi-file projects, folders, drag & drop and upload, zip import/export, rename/move, main-document selection, duplicate, archive. |
+| **Templates** | 37 built-in templates, all tested to compile: IEEE (conference and journal), ACM, Springer LNCS, Elsevier, APS REVTeX, MNRAS, AMS, theses, KOMA-Script, memoir book, Beamer (incl. Metropolis), posters (tikzposter, beamerposter), CVs, letters, exams, homework, lecture notes, Tufte, lab reports, algorithms, chemistry, circuits, TikZ/pgfplots. Also a **gallery of open-licensed GitHub template repos** and **import from any GitHub URL**. |
+| **History** | Automatic and labelled versions, side-by-side line diffs, restore a single file or the whole project. |
+| **Review** | Line comments with replies, resolve and re-open. Stored in `.overtheleaf/comments.json`, so they travel with GitHub, folder sync and live sessions. |
+| **Live collaboration** | Real-time co-editing with Yjs over WebRTC (peer-to-peer, encrypted with the room password), with remote cursors, presence and chat. |
+| **GitHub** | Sign in with GitHub (OAuth device flow) or a personal access token. Import repos, create repos, push the project as one commit, pull, and see recent commits. Public repos import without signing in. |
+| **Folder sync** | Link a project to a real folder (File System Access API, Chromium-based browsers). Edits made on disk by your own editor, git or an AI agent appear in the app within about 2 s. |
+| **Agent-drivable** | MCP server (`bridge/`) for Claude Code, Claude Desktop or any MCP client, plus an in-page `window.overTheLeaf` API. |
+| **Themes** | 10 themes: Leaf light/dark, Solarized light/dark, Dracula, Nord, Monokai, GitHub Light, Sepia, High Contrast. Each theme is a small set of CSS variables in `src/themes.ts`. |
+
+## Quick start
+
+```bash
+npm install
+npm run setup     # downloads the TeX Live WASM bundles (~690 MB) + template class files, installs the bridge
+npm run dev       # http://localhost:5173
+```
+
+On first compile the browser fetches the basic TeX Live bundle (~95 MB). If a document
+needs more, it switches automatically to the *recommended* (~205 MB) or *extra*
+(~350 MB) bundle. Bundles are cached by the browser. You can choose a bundle in
+Settings → Compiler.
+
+`npm run build` produces a static site in `dist/` that any static host can serve. Note
+that the TeX bundles are large: the extra bundle's data file is 341 MB, more than GitHub
+Pages' per-file limit, so use a host that accepts large files (or your own server/CDN).
+
+## Driving it with an agent (Claude Code etc.)
+
+```bash
+claude mcp add over-the-leaf -- node /path/to/Over-The-Leaf/bridge/server.js
+```
+
+The bridge prints a pairing token (also saved in `~/.config/over-the-leaf/bridge-token`).
+In the app, open **Settings → Agents**, turn on *Agent bridge* and paste the token. The
+agent then gets these tools:
+
+`list_projects, current_project, create_project, open_project, list_files, read_file,
+write_file, edit_file, delete_file, rename_file, set_main_file, set_engine, compile,
+get_diagnostics, get_log, get_pdf, search_project, save_version, list_versions,
+restore_version, list_comments, add_comment, open_file, get_selection`
+
+A typical loop is *edit_file → compile → read errors → fix*. The bridge listens on
+`127.0.0.1` only, accepts browser connections only from localhost origins (extend with
+`OTL_ALLOWED_ORIGINS`), and requires the pairing token. You can change the port with
+`OTL_BRIDGE_PORT` and the token with `OTL_BRIDGE_TOKEN`.
+
+There are two alternatives:
+- **Folder sync**: link the project to a folder and let the agent edit files on disk.
+- **In-page API**: browser automation can call `await window.overTheLeaf.compile({})`,
+  `readFile({path})`, `writeFile({path, content})`, `editFile(...)` and so on. The methods
+  match the MCP tools.
+
+## GitHub sign-in
+
+- **Personal access token**: works right away. Use a fine-grained token with *Contents:
+  read & write* (and *Administration: write* to create repos), or a classic token with
+  the `repo` scope.
+- **Sign in with GitHub**: register a GitHub OAuth App, enable *Device Flow*, and set its
+  client ID in Settings → GitHub (or `VITE_GITHUB_CLIENT_ID` at build time). GitHub's
+  device-flow endpoints lack CORS headers. The dev server proxies them at
+  `/github-oauth`; in production, deploy `worker/github-oauth-proxy.js` (a Cloudflare
+  Worker that holds no secrets) and set its URL as the OAuth proxy
+  (`VITE_GITHUB_OAUTH_PROXY`).
+
+Tokens are stored only in your browser.
+
+## Live collaboration
+
+Peers find each other through a WebRTC signaling server. It only introduces peers and
+never sees content, which is encrypted with the room password. Run one with:
+
+```bash
+npm run signaling        # ws://localhost:4444 (the default in Settings)
+```
+
+For collaborators on other machines, host the signaling server somewhere everyone can
+reach, and set its `wss://` URL in the Share dialog. Click **Share → Start live
+session** and send the invite link, which contains the room password.
+
+## Architecture
+
+```
+src/
+  main.ts        boot, dashboard, routing, agent API implementation
+  app.ts         project state; one path for edits from editor/agent/disk/collaborators; workspace UI
+  editor.ts      CodeMirror 6 setup, LaTeX language, completion, folding, comments gutter
+  compiler.ts    texlyre-busytex wrapper, automatic bundle selection, log parser
+  pdfview.ts     pdf.js viewer        synctex.ts   SyncTeX parser (forward + inverse)
+  github.ts      GitHub REST (auth, import, push, pull)
+  collab.ts      Yjs + y-webrtc session, presence, chat
+  localfolder.ts File System Access API two-way sync
+  agent.ts       window API + WebSocket client for the MCP bridge
+  templates.ts   template library + GitHub gallery   themes.ts   themes
+  store.ts       IndexedDB persistence and settings
+bridge/server.js MCP server ⇄ WebSocket ⇄ browser tab
+worker/          optional OAuth CORS proxy
+scripts/         fetch-template-assets.mjs (publisher classes from CTAN)
+```
+
+## Limitations and roadmap
+
+- No shell escape (so `minted` and similar packages won't work): the engine runs in a browser sandbox.
+- No visual (rich-text) editor or track changes yet. Comments and history cover review for now.
+- TeX's `--halt-on-error` mode means a fatal error produces no PDF; the previous PDF stays visible.
+- Folder sync needs a Chromium-based browser.
+- A desktop wrapper (Tauri) would remove the need for the OAuth proxy and allow larger local TeX trees.
+
+## License
+
+AGPL-3.0-or-later, matching texlyre-busytex, which it builds on. Template class files
+in `public/template-assets/` keep their own licenses (see the README there).
+Inspired by Overleaf, TeXlyre, Aldine, ColTex, TexLite and Scribe.

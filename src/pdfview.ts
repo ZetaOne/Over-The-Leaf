@@ -1,0 +1,195 @@
+import * as pdfjs from 'pdfjs-dist';
+import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import type { PDFDocumentProxy, PDFPageProxy, PDFDocumentLoadingTask } from 'pdfjs-dist';
+
+pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+
+export type ZoomMode = 'fit-width' | 'fit-page' | number;
+
+interface PageSlot {
+  el: HTMLDivElement;
+  canvas: HTMLCanvasElement;
+  textLayer: HTMLDivElement;
+  page?: PDFPageProxy;
+  renderedScale?: number;
+  width: number; // bp
+  height: number;
+}
+
+export class PdfView {
+  private doc: PDFDocumentProxy | null = null;
+  private task: PDFDocumentLoadingTask | null = null;
+  private pages: PageSlot[] = [];
+  private zoom: ZoomMode = 'fit-width';
+  private scale = 1;
+  private observer: IntersectionObserver;
+  private renderToken = 0;
+  onInverseSearch: (page: number, x: number, y: number) => void = () => {};
+  onZoomChange: (label: string) => void = () => {};
+
+  constructor(public container: HTMLElement) {
+    container.classList.add('pdf-scroll');
+    this.observer = new IntersectionObserver((entries) => {
+      for (const e of entries) if (e.isIntersecting) this.renderPage(+(e.target as HTMLElement).dataset.page!);
+    }, { root: container, rootMargin: '600px 0px' });
+    new ResizeObserver(() => { if (typeof this.zoom !== 'number') this.relayout(); }).observe(container);
+    container.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      this.setZoom(Math.min(5, Math.max(0.25, this.scale * (e.deltaY < 0 ? 1.1 : 0.9))));
+    }, { passive: false });
+  }
+
+  get pageCount() { return this.doc?.numPages || 0; }
+
+  async load(data: Uint8Array) {
+    const token = ++this.renderToken;
+    // Keep reading position across recompiles.
+    const c = this.container;
+    const ratio = c.scrollHeight > c.clientHeight ? c.scrollTop / (c.scrollHeight - c.clientHeight) : 0;
+    const left = c.scrollLeft;
+    const task = pdfjs.getDocument({ data: data.slice() });
+    const doc = await task.promise;
+    if (token !== this.renderToken) { task.destroy(); return; }
+    const oldTask = this.task;
+    this.doc = doc;
+    this.task = task;
+    const slots: PageSlot[] = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      const page = await doc.getPage(i);
+      const vp = page.getViewport({ scale: 1 });
+      const el = document.createElement('div');
+      el.className = 'pdf-page';
+      el.dataset.page = String(i);
+      const canvas = document.createElement('canvas');
+      const textLayer = document.createElement('div');
+      textLayer.className = 'textLayer';
+      el.append(canvas, textLayer);
+      el.addEventListener('dblclick', (e) => {
+        const r = el.getBoundingClientRect();
+        this.onInverseSearch(i, (e.clientX - r.left) / this.scale, (e.clientY - r.top) / this.scale);
+      });
+      slots.push({ el, canvas, textLayer, page, width: vp.width, height: vp.height });
+    }
+    if (token !== this.renderToken) return;
+    this.observer.disconnect();
+    this.pages = slots;
+    c.replaceChildren(...slots.map((s) => s.el));
+    this.relayout();
+    for (const s of slots) this.observer.observe(s.el);
+    c.scrollTop = ratio * (c.scrollHeight - c.clientHeight);
+    c.scrollLeft = left;
+    oldTask?.destroy();
+  }
+
+  clear() {
+    this.task?.destroy();
+    this.task = null;
+    this.doc = null;
+    this.pages = [];
+    this.container.replaceChildren();
+  }
+
+  setZoom(z: ZoomMode) {
+    const c = this.container;
+    const center = (c.scrollTop + c.clientHeight / 2) / (c.scrollHeight || 1);
+    this.zoom = z;
+    this.relayout();
+    c.scrollTop = center * c.scrollHeight - c.clientHeight / 2;
+  }
+
+  zoomBy(f: number) { this.setZoom(Math.min(5, Math.max(0.25, this.scale * f))); }
+
+  private relayout() {
+    if (!this.pages.length) return;
+    const first = this.pages[0];
+    const avail = this.container.clientWidth - 32;
+    if (this.zoom === 'fit-width') this.scale = avail / first.width;
+    else if (this.zoom === 'fit-page') this.scale = Math.min(avail / first.width, (this.container.clientHeight - 24) / first.height);
+    else this.scale = this.zoom;
+    this.scale = Math.max(0.1, this.scale);
+    for (const s of this.pages) {
+      s.el.style.width = `${s.width * this.scale}px`;
+      s.el.style.height = `${s.height * this.scale}px`;
+      s.el.style.setProperty('--scale-factor', String(this.scale));
+    }
+    this.onZoomChange(`${Math.round(this.scale * 100)}%`);
+    // Re-render visible pages at the new scale.
+    const top = this.container.scrollTop, bottom = top + this.container.clientHeight;
+    this.pages.forEach((s, i) => {
+      const y = s.el.offsetTop;
+      if (y + s.el.offsetHeight > top - 600 && y < bottom + 600) this.renderPage(i + 1);
+    });
+  }
+
+  private async renderPage(n: number) {
+    const s = this.pages[n - 1];
+    if (!s?.page || s.renderedScale === this.scale) return;
+    const scale = this.scale;
+    s.renderedScale = scale;
+    const dpr = window.devicePixelRatio || 1;
+    const vp = s.page.getViewport({ scale: scale * dpr });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.floor(vp.width);
+    canvas.height = Math.floor(vp.height);
+    canvas.style.width = `${s.width * scale}px`;
+    canvas.style.height = `${s.height * scale}px`;
+    try {
+      await s.page.render({ canvas, canvasContext: canvas.getContext('2d')!, viewport: vp } as never).promise;
+    } catch { return; }
+    if (s.renderedScale !== scale) return;
+    s.el.replaceChild(canvas, s.canvas);
+    s.canvas = canvas;
+    // Text layer: selectable / searchable text.
+    try {
+      const tl = document.createElement('div');
+      tl.className = 'textLayer';
+      const textLayer = new pdfjs.TextLayer({
+        textContentSource: s.page.streamTextContent(),
+        container: tl,
+        viewport: s.page.getViewport({ scale }),
+      });
+      await textLayer.render();
+      s.el.replaceChild(tl, s.textLayer);
+      s.textLayer = tl;
+    } catch { /* text layer is optional */ }
+  }
+
+  /** Highlight rectangles (bp, from top-left) and scroll the first into view. */
+  highlight(rects: { page: number; x: number; y: number; w: number; h: number }[]) {
+    if (!rects.length) return;
+    this.container.querySelectorAll('.synctex-mark').forEach((e) => e.remove());
+    for (const r of rects) {
+      const slot = this.pages[r.page - 1];
+      if (!slot) continue;
+      const m = document.createElement('div');
+      m.className = 'synctex-mark';
+      Object.assign(m.style, {
+        left: `${r.x * this.scale - 4}px`, top: `${r.y * this.scale - 3}px`,
+        width: `${r.w * this.scale + 8}px`, height: `${r.h * this.scale + 6}px`,
+      });
+      slot.el.appendChild(m);
+      setTimeout(() => m.remove(), 2500);
+    }
+    const r = rects[0];
+    const slot = this.pages[r.page - 1];
+    if (slot) {
+      this.container.scrollTo({ top: slot.el.offsetTop + r.y * this.scale - this.container.clientHeight / 3, behavior: 'smooth' });
+    }
+  }
+
+  /** Current page in view (1-based). */
+  currentPage(): number {
+    const mid = this.container.scrollTop + this.container.clientHeight / 2;
+    for (let i = 0; i < this.pages.length; i++) {
+      const el = this.pages[i].el;
+      if (el.offsetTop + el.offsetHeight >= mid) return i + 1;
+    }
+    return this.pages.length;
+  }
+
+  goToPage(n: number) {
+    const s = this.pages[n - 1];
+    if (s) this.container.scrollTo({ top: s.el.offsetTop - 8 });
+  }
+}
