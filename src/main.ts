@@ -4,7 +4,7 @@ import { settings, isTextPath, type Project } from './store';
 import { applyTheme, THEMES } from './themes';
 import { App, leafLogo, githubMark } from './app';
 import { installDialogs, githubLoginDialog, repoPicker, settingsDialog, restoreSnapshot } from './dialogs';
-import { TEMPLATES, TEMPLATE_CATEGORIES, GALLERY, withAssets } from './templates';
+import { TEMPLATES, TEMPLATE_CATEGORIES, loadGallery, withAssets, templatePreview, type GalleryEntry } from './templates';
 import * as gh from './github';
 import { exposeApi, AgentBridge, type AgentApi } from './agent';
 import { CollabSession } from './collab';
@@ -88,6 +88,8 @@ function newProjectDialog(initialTab: 'templates' | 'gallery' | 'url' = 'templat
   let tab = initialTab;
   let chosen = 'Article';
   let cat = 'All';
+  let gallery: GalleryEntry[] | null = null;
+  let galleryError = '';
   const name = h('input', { class: 'input', value: 'Untitled project' });
   const search = h('input', { class: 'input', placeholder: 'Search templates…' });
   const status = h('div', { class: 'small muted', style: 'min-height:18px;margin-top:6px' });
@@ -112,7 +114,7 @@ function newProjectDialog(initialTab: 'templates' | 'gallery' | 'url' = 'templat
   const render = () => {
     const f = search.value.toLowerCase();
     const tabs = h('div', { class: 'tabs' },
-      ...([['templates', `Templates (${Object.keys(TEMPLATES).length})`], ['gallery', `GitHub gallery (${GALLERY.length})`], ['url', 'From GitHub URL']] as const).map(([k, l]) =>
+      ...([['templates', `Templates (${Object.keys(TEMPLATES).length})`], ['gallery', gallery ? `GitHub gallery (${gallery.length})` : 'GitHub gallery'], ['url', 'From GitHub URL']] as const).map(([k, l]) =>
         h('button', { class: tab === k ? 'active' : '', onclick: () => { tab = k; render(); } }, l)));
     let content: HTMLElement;
     if (tab === 'templates') {
@@ -120,17 +122,26 @@ function newProjectDialog(initialTab: 'templates' | 'gallery' | 'url' = 'templat
       content = h('div', null,
         h('div', { class: 'row', style: 'flex-wrap:wrap;margin-bottom:8px' }, ...['All', ...TEMPLATE_CATEGORIES].map((c) =>
           h('button', { class: `btn ${c === cat ? 'primary' : ''}`, style: 'padding:3px 10px;font-size:12px', onclick: () => { cat = c; render(); } }, c))),
-        h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;max-height:46vh;overflow:auto' },
-          ...list.map(([k, t]) => h('div', { class: `template-card ${k === chosen ? 'sel' : ''}`, onclick: () => { chosen = k; render(); }, ondblclick: () => createFromTemplate() },
+        h('div', { class: 'template-grid' },
+          ...list.map(([k, t]) => h('div', { class: `template-card ${k === chosen ? 'sel' : ''}`, title: `${k} — double-click to create`, onclick: () => { chosen = k; render(); }, ondblclick: () => createFromTemplate() },
+            h('div', { class: 'thumb' }, h('img', { src: templatePreview(k), alt: `Preview of ${k}`, loading: 'lazy', onerror: (e: Event) => ((e.target as HTMLElement).parentElement!.classList.add('none')) })),
             h('b', null, k), h('div', { class: 'small muted' }, t.description),
             h('div', { class: 'small', style: 'margin-top:4px;color:var(--fg-2)' }, t.category, t.engine ? ` · ${t.engine}` : '', t.assets ? ' · includes class files' : '')))));
     } else if (tab === 'gallery') {
-      const list = GALLERY.filter((g) => (g.title + g.repo + g.category).toLowerCase().includes(f));
+      if (!gallery) {
+        if (!galleryError) loadGallery().then((g) => { gallery = g; render(); }).catch((e) => { galleryError = (e as Error).message; render(); });
+        content = h('div', { class: 'muted', style: 'padding:12px' }, galleryError || 'Loading gallery…');
+        body.replaceChildren(h('label', { class: 'field' }, h('span', null, 'Project name'), name), tabs, content, status);
+        return;
+      }
+      const list = gallery.filter((g) => (g.title + g.repo + g.category).toLowerCase().includes(f));
       content = h('div', null,
-        h('p', { class: 'small muted' }, 'Open-source templates maintained by their authors on GitHub. They are imported with their own license and README; check the license before reuse. Public repos import without signing in.'),
-        h('div', { class: 'repo-list', style: 'max-height:46vh' }, ...list.map((g) => h('div', { class: 'list-item', onclick: () => importRepo(g.repo.split('/')[0], g.repo.split('/')[1], undefined, { engine: g.engine || 'pdflatex', mainFile: g.main }) },
+        h('p', { class: 'small muted' }, 'Open-source templates maintained by their authors on GitHub. They are imported with their own license and README; check the license before reuse. Public repos import without signing in. Looking for more? Browse ',
+          h('a', { href: 'https://voltlatex.com/templates/new/', target: '_blank', rel: 'noopener' }, 'VoltLaTeX'), ', ', h('a', { href: 'https://www.overleaf.com/latex/templates', target: '_blank', rel: 'noopener' }, 'Overleaf'), ' or ', h('a', { href: 'https://ctan.org/topic/class', target: '_blank', rel: 'noopener' }, 'CTAN'), ', then paste a GitHub link in “From GitHub URL”.'),
+        h('div', { class: 'template-grid' }, ...list.map((g) => h('div', { class: 'template-card', title: `Import github.com/${g.repo}`, onclick: () => importRepo(g.repo.split('/')[0], g.repo.split('/')[1], undefined, { engine: g.engine || 'pdflatex', mainFile: g.main }) },
+          h('div', { class: 'thumb wide' }, h('img', { src: `https://opengraph.githubassets.com/1/${g.repo}`, alt: g.repo, loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (e: Event) => ((e.target as HTMLElement).parentElement!.classList.add('none')) })),
           h('b', null, g.title), h('span', { class: 'tag' }, g.license),
-          h('div', { class: 'meta' }, `${g.category} · github.com/${g.repo}${g.engine ? ' · ' + g.engine : ''}${g.note ? ' · ' + g.note : ''}`)))));
+          h('div', { class: 'small muted' }, `${g.category} · ${g.repo}${g.engine ? ' · ' + g.engine : ''}${g.note ? ' · ' + g.note : ''}`)))));
     } else {
       const url = h('input', { class: 'input', placeholder: 'https://github.com/owner/repo  or  owner/repo', onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') go(); } });
       const go = () => { const r = gh.parseRepoUrl(url.value); if (!r) { status.textContent = 'Not a GitHub repository URL'; return; } importRepo(r.owner, r.repo, r.branch); };

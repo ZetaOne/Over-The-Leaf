@@ -53,7 +53,25 @@ export function engineReady() {
   return !!runner?.isInitialized();
 }
 
+/** In production builds, large TeX files may be split into parts (GitHub Pages' 100 MB limit);
+ *  public/sw.js reassembles them, so it must control the page before the engine starts. */
+async function ensureServiceWorker() {
+  if (import.meta.env.DEV || !('serviceWorker' in navigator)) return;
+  try {
+    await navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL });
+    if (navigator.serviceWorker.controller) return;
+    await new Promise<void>((resolve) => {
+      navigator.serviceWorker.addEventListener('controllerchange', () => resolve(), { once: true });
+      setTimeout(resolve, 8000);
+    });
+  } catch (e) {
+    console.warn('Service worker unavailable; split TeX files cannot load', e);
+  }
+}
+
 export async function initEngine(onStatus: Status = () => {}): Promise<void> {
+  if (initPromise) return initPromise;
+  await ensureServiceWorker();
   if (initPromise) return initPromise;
   const cfg = packageConfig();
   runner = new BusyTexRunner({

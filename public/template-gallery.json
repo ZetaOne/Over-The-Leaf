@@ -1,0 +1,159 @@
+[
+ {
+  "repo": "jakegut/resume",
+  "title": "Jake's Résumé",
+  "category": "CVs & letters",
+  "license": "MIT",
+  "main": "resume.tex"
+ },
+ {
+  "repo": "sb2nov/resume",
+  "title": "Software developer résumé",
+  "category": "CVs & letters",
+  "license": "MIT",
+  "main": "sourabh_bajaj_resume.tex"
+ },
+ {
+  "repo": "posquit0/Awesome-CV",
+  "title": "Awesome CV",
+  "category": "CVs & letters",
+  "license": "LPPL-1.3c",
+  "engine": "xelatex",
+  "main": "examples/resume.tex"
+ },
+ {
+  "repo": "deedy/Deedy-Resume",
+  "title": "Deedy two-column résumé",
+  "category": "CVs & letters",
+  "license": "Apache-2.0",
+  "engine": "xelatex"
+ },
+ {
+  "repo": "billryan/resume",
+  "title": "Elegant résumé (billryan)",
+  "category": "CVs & letters",
+  "license": "MIT",
+  "engine": "xelatex"
+ },
+ {
+  "repo": "dnl-blkv/mcdowell-cv",
+  "title": "McDowell CV",
+  "category": "CVs & letters",
+  "license": "MIT"
+ },
+ {
+  "repo": "jankapunkt/latexcv",
+  "title": "latexcv collection",
+  "category": "CVs & letters",
+  "license": "MIT"
+ },
+ {
+  "repo": "moderncv/moderncv",
+  "title": "moderncv (with examples)",
+  "category": "CVs & letters",
+  "license": "LPPL-1.3c"
+ },
+ {
+  "repo": "kks32/phd-thesis-template",
+  "title": "Cambridge PhD thesis",
+  "category": "Theses",
+  "license": "MIT",
+  "main": "thesis.tex"
+ },
+ {
+  "repo": "fmarotta/kaobook",
+  "title": "kaobook — books & theses with wide margins",
+  "category": "Theses",
+  "license": "LPPL-1.3c"
+ },
+ {
+  "repo": "suchow/Dissertate",
+  "title": "Dissertate",
+  "category": "Theses",
+  "license": "AGPL-3.0",
+  "engine": "xelatex"
+ },
+ {
+  "repo": "HolgerGerhardt/TeXTemplates",
+  "title": "Academic templates (articles, theses, posters)",
+  "category": "Theses",
+  "license": "0BSD"
+ },
+ {
+  "repo": "ElegantLaTeX/ElegantBook",
+  "title": "ElegantBook",
+  "category": "Theses",
+  "license": "LPPL-1.3c",
+  "engine": "xelatex"
+ },
+ {
+  "repo": "ElegantLaTeX/ElegantPaper",
+  "title": "ElegantPaper (working papers)",
+  "category": "Journals & conferences",
+  "license": "LPPL-1.3c",
+  "engine": "xelatex"
+ },
+ {
+  "repo": "kourgeorge/arxiv-style",
+  "title": "arXiv preprint style (NeurIPS-like)",
+  "category": "Journals & conferences",
+  "license": "MIT"
+ },
+ {
+  "repo": "borisveytsman/acmart",
+  "title": "ACM official acmart samples",
+  "category": "Journals & conferences",
+  "license": "LPPL-1.3c"
+ },
+ {
+  "repo": "anishathalye/gemini",
+  "title": "Gemini beamerposter theme",
+  "category": "Presentations & posters",
+  "license": "MIT",
+  "main": "poster.tex"
+ },
+ {
+  "repo": "anishathalye/auriga",
+  "title": "Auriga minimalist beamer theme",
+  "category": "Presentations & posters",
+  "license": "MIT"
+ },
+ {
+  "repo": "NguyenLabJHU/LaTeX-Templates",
+  "title": "Article, report and beamer templates",
+  "category": "Basics",
+  "license": "MIT"
+ },
+ {
+  "repo": "Wandmalfarbe/pandoc-latex-template",
+  "title": "Eisvogel (pandoc LaTeX)",
+  "category": "Basics",
+  "license": "BSD-3-Clause",
+  "note": "Designed for pandoc; contains example .tex output."
+ },
+ {
+  "repo": "AASJournals/AASTeX60",
+  "title": "AASTeX — American Astronomical Society journals",
+  "category": "Journals & conferences",
+  "license": "LPPL-1.3c"
+ },
+ {
+  "repo": "abntex/abntex2",
+  "title": "abnTeX2 — ABNT (Brazilian) theses & articles",
+  "category": "Theses",
+  "license": "LPPL-1.3c"
+ },
+ {
+  "repo": "liantze/AltaCV",
+  "title": "AltaCV — modern two-column CV",
+  "category": "CVs & letters",
+  "license": "LPPL (see repo)",
+  "main": "sample.tex"
+ },
+ {
+  "repo": "rafaelbailo/betterposter-latex-template",
+  "title": "#betterposter (Mike Morrison's poster layout)",
+  "category": "Presentations & posters",
+  "license": "GPL-3.0"
+ }
+]

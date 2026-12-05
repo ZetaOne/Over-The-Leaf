@@ -193,3 +193,20 @@ export class PdfView {
     if (s) this.container.scrollTo({ top: s.el.offsetTop - 8 });
   }
 }
+
+/** Render page 1 of a PDF to a PNG data URL (used for template thumbnails). */
+export async function firstPagePng(data: Uint8Array, width = 400): Promise<string> {
+  const task = pdfjs.getDocument({ data: data.slice() });
+  const doc = await task.promise;
+  const page = await doc.getPage(1);
+  const vp = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(vp.width);
+  canvas.height = Math.round(vp.height);
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvas, canvasContext: ctx, viewport: vp } as never).promise;
+  task.destroy();
+  return canvas.toDataURL('image/png');
+}

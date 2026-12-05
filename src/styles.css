@@ -143,6 +143,11 @@ kbd { background: var(--bg-3); border: 1px solid var(--border); border-radius: 4
 .card:hover { border-color: var(--accent); box-shadow: var(--shadow); }
 .card h3 { margin: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card .more { position: absolute; top: 8px; right: 8px; }
+.template-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; max-height: 52vh; overflow: auto; padding: 2px; }
+.template-card .thumb { height: 170px; margin: -12px -12px 8px; border-bottom: 1px solid var(--border); border-radius: 8px 8px 0 0; overflow: hidden; background: #fff; }
+.template-card .thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+.template-card .thumb.wide { height: 100px; background: var(--bg-2); }
+.template-card .thumb.none { display: none; }
 .template-card { border: 1px solid var(--border); border-radius: 8px; padding: 12px; cursor: pointer; }
 .template-card:hover, .template-card.sel { border-color: var(--accent); background: var(--sel); }
 .features { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin: 28px 0; }

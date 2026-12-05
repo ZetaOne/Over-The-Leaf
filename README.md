@@ -15,7 +15,7 @@ peer-to-peer live session.
 | **SyncTeX** | Double-click the PDF to jump to the source line; **→ PDF** (Ctrl+Alt+→) goes from source to PDF. |
 | **Errors** | Parsed log with errors, warnings and bad boxes, each linked to file and line; inline markers in the editor; raw log. |
 | **Projects** | Multi-file projects, folders, drag & drop and upload, zip import/export, rename/move, main-document selection, duplicate, archive. |
-| **Templates** | 37 built-in templates, all tested to compile: IEEE (conference and journal), ACM, Springer LNCS, Elsevier, APS REVTeX, MNRAS, AMS, theses, KOMA-Script, memoir book, Beamer (incl. Metropolis), posters (tikzposter, beamerposter), CVs, letters, exams, homework, lecture notes, Tufte, lab reports, algorithms, chemistry, circuits, TikZ/pgfplots. Also a **gallery of open-licensed GitHub template repos** and **import from any GitHub URL**. |
+| **Templates** | 36 built-in templates (with page-1 thumbnails), all tested to compile: IEEE (conference and journal), ACM, Springer LNCS, Elsevier, APS REVTeX, MNRAS, AMS, theses, KOMA-Script, memoir book, Beamer (incl. Metropolis), posters (tikzposter, beamerposter), CVs, letters, exams, homework, lecture notes, Tufte, lab reports, algorithms, chemistry, circuits, TikZ/pgfplots. Also a **gallery of open-licensed GitHub template repos** (loaded only when opened, `public/template-gallery.json`) and **import from any GitHub URL**. |
 | **History** | Automatic and labelled versions, side-by-side line diffs, restore a single file or the whole project. |
 | **Review** | Line comments with replies, resolve and re-open. Stored in `.overtheleaf/comments.json`, so they travel with GitHub, folder sync and live sessions. |
 | **Live collaboration** | Real-time co-editing with Yjs over WebRTC (peer-to-peer, encrypted with the room password), with remote cursors, presence and chat. |
@@ -37,9 +37,22 @@ needs more, it switches automatically to the *recommended* (~205 MB) or *extra*
 (~350 MB) bundle. Bundles are cached by the browser. You can choose a bundle in
 Settings → Compiler.
 
-`npm run build` produces a static site in `dist/` that any static host can serve. Note
-that the TeX bundles are large: the extra bundle's data file is 341 MB, more than GitHub
-Pages' per-file limit, so use a host that accepts large files (or your own server/CDN).
+`npm run build` produces a static site in `dist/` that any static host can serve.
+
+### GitHub Pages
+
+`.github/workflows/pages.yml` deploys on every push to `main`. In the repo, set
+**Settings → Pages → Source: GitHub Actions**. The workflow downloads the TeX Live WASM
+bundles during the build (they are never committed) and `scripts/prepare-pages.mjs`
+splits files over 100 MB (GitHub Pages' per-file limit) into parts; `public/sw.js`, a
+service worker, joins them back in the browser. Optional repository variables:
+`GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_PROXY`, `SIGNALING_URL`.
+Test locally with `BASE_PATH=/Over-The-Leaf/ npm run build:pages && BASE_PATH=/Over-The-Leaf/ npx vite preview`.
+
+### Template thumbnails
+
+`npm run previews` (with `npm run dev` running) compiles every built-in template and
+saves page 1 as `public/template-previews/<slug>.png`.
 
 ## Driving it with an agent (Claude Code etc.)
 

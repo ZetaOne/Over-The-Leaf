@@ -4,6 +4,8 @@ import { defineConfig } from 'vite';
 // server proxies them. In production, deploy worker/github-oauth-proxy.js (or
 // any equivalent) and set its URL in Settings → GitHub.
 export default defineConfig({
+  // GitHub Pages project sites live under /<repo>/; the deploy workflow sets BASE_PATH.
+  base: process.env.BASE_PATH || '/',
   server: {
     port: 5173,
     proxy: {
