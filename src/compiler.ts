@@ -197,6 +197,11 @@ async function doCompile(req: CompileRequest, onStatus: Status): Promise<Compile
       level = LEVELS[LEVELS.indexOf(level) + 1];
       localStorage.setItem(LEVEL_KEY, level);
       onStatus(`Document needs more of TeX Live — fetching the “${level}” bundle (one-time download)…`);
+      // Restart the engine with the bigger bundle preloaded. Passing it per compile is not enough:
+      // busytex attaches a bundle only for \usepackage names it resolves there, so files that the
+      // smaller bundle half-provides (e.g. times.sty present, its Times .tfm metrics missing) never load.
+      resetEngine();
+      await initEngine(onStatus);
       r = await go(level);
     }
     passes += full ? (r.logs || []).filter((l) => /^(pdf|xe|lua)\S*latex/.test(l.cmd)).length : 1;
