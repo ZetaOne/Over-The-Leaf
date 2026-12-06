@@ -67,10 +67,13 @@ function tomlValue(toml: string, table: string, key: string): string | undefined
 }
 
 /** Download a template and return its starter files, ready to become a project. */
-export async function fetchUniverseTemplate(t: UniverseTemplate): Promise<{ files: Record<string, string | Uint8Array>; main: string }> {
+export async function fetchUniverseTemplate(t: UniverseTemplate, onProgress?: (loaded: number, total: number) => void): Promise<{ files: Record<string, string | Uint8Array>; main: string }> {
   const res = await fetch(`${REG}/${t.name}-${t.version}.tar.gz`);
   if (!res.ok || !res.body) throw new Error(`Could not download ${t.name} (${res.status})`);
-  const tar = new Uint8Array(await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  const total = Number(res.headers.get('content-length')) || 0;
+  let loaded = 0;
+  const counted = res.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, c) { loaded += chunk.length; onProgress?.(loaded, total); c.enqueue(chunk); } }));
+  const tar = new Uint8Array(await new Response(counted.pipeThrough(new DecompressionStream('gzip') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>)).arrayBuffer());
   const entries = untar(tar);
   const toml = new TextDecoder().decode(entries.get('typst.toml') || new Uint8Array());
   const dir = (tomlValue(toml, 'template', 'path') || 'template').replace(/^\.?\/|\/$/g, '');

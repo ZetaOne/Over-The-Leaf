@@ -1025,7 +1025,7 @@ export const templatePreview = (name: string) => `${import.meta.env.BASE_URL}tem
 export const TEMPLATE_CATEGORIES = [...new Set(Object.values(TEMPLATES).map((t) => t.category))];
 
 /** Copy the class files a template needs into its file set. */
-export async function withAssets(t: Template): Promise<Record<string, string | Uint8Array>> {
+export async function withAssets(t: Template, onProgress?: (done: number, total: number) => void): Promise<Record<string, string | Uint8Array>> {
   const files: Record<string, string | Uint8Array> = { ...t.files };
   if (!t.assets?.length) return files;
   const base = `${import.meta.env.BASE_URL}template-assets/`;
@@ -1033,11 +1033,15 @@ export async function withAssets(t: Template): Promise<Record<string, string | U
     if (!r.ok) throw new Error('Template class files are missing — run `npm run template-assets` and reload.');
     return r.json();
   });
+  const total = t.assets.reduce((n, pkg) => n + (manifest[pkg]?.length || 0), 0);
+  let done = 0;
+  onProgress?.(0, total);
   for (const pkg of t.assets) {
     for (const name of manifest[pkg] || []) {
       const res = await fetch(`${base}${pkg}/${name}`);
       if (!res.ok || (res.headers.get('content-type') || '').includes('text/html')) throw new Error(`Template file ${pkg}/${name} is missing — run \`npm run template-assets\` and restart the server.`);
       files[name] = /\.(pfb|tfm|vf|otf|ttf)$/i.test(name) ? new Uint8Array(await res.arrayBuffer()) : await res.text();
+      onProgress?.(++done, total);
     }
   }
   return files;

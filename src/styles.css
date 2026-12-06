@@ -250,3 +250,15 @@ kbd { background: var(--bg-3); border: 1px solid var(--border); border-radius: 4
 .cmdk-item small { color: var(--fg-2); }
 .cmdk-item.sel, .cmdk-item:hover { background: var(--sel); }
 .tpl-mini-page img.landscape { object-fit: contain; object-position: center; background: var(--bg-2); }
+
+/* ---- Progress overlay (downloads / uploads) ---- */
+.modal { position: relative; }
+.progress-overlay { position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; background: color-mix(in srgb, var(--bg, #fff) 55%, transparent); backdrop-filter: blur(2px); }
+.progress-overlay.in-host { position: absolute; z-index: 50; border-radius: inherit; }
+.progress-card { display: flex; flex-direction: column; gap: 8px; width: min(420px, 86%); padding: 18px 20px; border-radius: 12px; background: var(--bg-2, var(--bg, #fff)); border: 1px solid var(--border, #ddd); box-shadow: 0 12px 40px rgba(0, 0, 0, .18); }
+.progress-card .small { overflow-wrap: anywhere; }
+.pbar { height: 8px; border-radius: 99px; background: var(--border, #e5e5e5); overflow: hidden; position: relative; }
+.pfill { height: 100%; width: 0; background: var(--accent, #2f7d32); border-radius: inherit; transition: width .15s ease; }
+.pbar.indeterminate .pfill { width: 35%; position: absolute; animation: pbar-slide 1.1s ease-in-out infinite; }
+@keyframes pbar-slide { from { left: -35%; } to { left: 100%; } }
+.error-text { color: var(--danger, #c62828); }

@@ -63,25 +63,27 @@ export async function ensureTexPackages(repo: string, names: string[]): Promise<
 }
 
 /** Download one template as project files; the TeX Live packages it needs go to the package cache. */
-export async function fetchLibraryTemplate(repo: string, t: LibraryTemplate, onProgress?: (done: number, total: number) => void) {
+export async function fetchLibraryTemplate(repo: string, t: LibraryTemplate, onProgress?: (done: number, total: number, bytes: number) => void) {
   const { owner, name } = split(repo);
   const files: Record<string, string | Uint8Array> = {};
   const queue = t.files.map((f) => ({ path: `templates/${t.id}/${f}`, rel: f }));
   const total = queue.length + (t.vendored?.length || 0);
-  let done = 0;
+  let done = 0, bytes = 0;
+  onProgress?.(0, total, 0);
   const worker = async () => {
     while (queue.length) {
       const { path, rel } = queue.shift()!;
-      const bytes = await fetchRawFile(owner, name, path);
-      files[rel] = isTextPath(rel) ? new TextDecoder().decode(bytes) : bytes;
-      onProgress?.(++done, total);
+      const data = await fetchRawFile(owner, name, path);
+      files[rel] = isTextPath(rel) ? new TextDecoder().decode(data) : data;
+      bytes += data.length;
+      onProgress?.(++done, total, bytes);
     }
   };
   await Promise.all(Array.from({ length: 6 }, worker));
   for (const pkg of t.vendored || []) {
     const { missing } = await loadTexPackages([pkg]);
-    if (missing.length) await saveTexPackage(pkg, await fetchPackage(owner, name, pkg));
-    onProgress?.(++done, total);
+    if (missing.length) { const p = await fetchPackage(owner, name, pkg); await saveTexPackage(pkg, p); bytes += Object.values(p).reduce((a, f) => a + f.length, 0); }
+    onProgress?.(++done, total, bytes);
   }
   return files;
 }

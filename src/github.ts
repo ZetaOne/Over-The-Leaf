@@ -42,7 +42,16 @@ export async function fetchRawFile(owner: string, repo: string, path: string, re
   const res = await fetch(`${API}/repos/${owner}/${repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}${q}`, {
     headers: { Accept: 'application/vnd.github.raw', ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-GitHub-Api-Version': '2022-11-28' },
   });
-  if (!res.ok) throw Object.assign(new Error(`GitHub ${res.status}: ${path}${res.status === 404 && !token ? ' (private repositories need GitHub sign-in)' : ''}`), { status: res.status });
+  if (!res.ok) {
+    let msg = '';
+    try { msg = (await res.json()).message || ''; } catch { /* not JSON */ }
+    const hint = res.status === 429 || /rate limit/i.test(msg) ? ' GitHub rate limit reached; sign in or wait a few minutes.'
+      : [401, 403, 404].includes(res.status)
+        ? (token ? ` Your GitHub token can't read ${owner}/${repo}: give it access to this repository with “Contents: Read” (fine-grained token) or the “repo” scope (classic token), then sign in again.`
+          : ' Private repositories need GitHub sign-in (top right → Sign in).')
+        : '';
+    throw Object.assign(new Error(`GitHub ${res.status} for ${path}${msg ? ` (${msg})` : ''}.${hint}`), { status: res.status });
+  }
   return new Uint8Array(await res.arrayBuffer());
 }
 
@@ -134,7 +143,7 @@ async function gitBlobSha(content: FileContent): Promise<string> {
 
 interface TreeEntry { path: string; mode: string; type: 'blob' | 'tree' | 'commit'; sha: string; size?: number }
 
-export async function fetchRepoFiles(owner: string, repo: string, branch: string, onProgress?: (done: number, total: number) => void) {
+export async function fetchRepoFiles(owner: string, repo: string, branch: string, onProgress?: (done: number, total: number, bytes: number) => void) {
   const signedIn = !!settings.get().githubToken;
   let treeSha: string, commitSha: string;
   if (signedIn) {
@@ -150,7 +159,8 @@ export async function fetchRepoFiles(owner: string, repo: string, branch: string
   const blobs = tree.tree.filter((e) => e.type === 'blob' && (e.size ?? 0) < 50 * 1024 * 1024);
   const total = blobs.length;
   const files: Record<string, FileContent> = {};
-  let done = 0;
+  let done = 0, bytesDone = 0;
+  onProgress?.(0, total, 0);
   const worker = async () => {
     while (blobs.length) {
       const e = blobs.shift()!;
@@ -165,7 +175,8 @@ export async function fetchRepoFiles(owner: string, repo: string, branch: string
         bytes = new Uint8Array(await r.arrayBuffer());
       }
       files[e.path] = isTextPath(e.path) ? new TextDecoder().decode(bytes) : bytes;
-      onProgress?.(++done, total);
+      bytesDone += bytes.length;
+      onProgress?.(++done, total, bytesDone);
     }
   };
   await Promise.all(Array.from({ length: 6 }, worker));
@@ -173,7 +184,7 @@ export async function fetchRepoFiles(owner: string, repo: string, branch: string
 }
 
 /** Commit the full project state to `branch` (files missing locally are deleted remotely). */
-export async function pushFiles(owner: string, repo: string, branch: string, files: Record<string, FileContent>, message: string, onProgress?: (msg: string) => void): Promise<string> {
+export async function pushFiles(owner: string, repo: string, branch: string, files: Record<string, FileContent>, message: string, onProgress?: (msg: string, done?: number, total?: number) => void): Promise<string> {
   let parentSha: string | null = null;
   let remoteTree = new Map<string, string>();
   try {
@@ -192,12 +203,13 @@ export async function pushFiles(owner: string, repo: string, branch: string, fil
   }
   const entries: { path: string; mode: string; type: 'blob'; sha: string }[] = [];
   const paths = Object.keys(files).filter((p) => !p.startsWith('.git/'));
-  let i = 0;
+  let i = 0, checked = 0;
   for (const path of paths) {
     const content = files[path];
     const sha = await gitBlobSha(content);
+    checked++;
     if (remoteTree.get(path) !== sha) {
-      onProgress?.(`Uploading ${path} (${++i})`);
+      onProgress?.(`Uploading ${path} (${++i} changed)`, checked, paths.length);
       const body = typeof content === 'string'
         ? { content, encoding: 'utf-8' }
         : { content: bytesToB64(content), encoding: 'base64' };

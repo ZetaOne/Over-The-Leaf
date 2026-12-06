@@ -10,7 +10,7 @@ import { loadUniverse, fetchUniverseTemplate, universeThumb, universePage, type 
 import * as gh from './github';
 import { exposeApi, AgentBridge, type AgentApi } from './agent';
 import { CollabSession } from './collab';
-import { h, $, modal, toast, menu, confirmDialog, promptDialog, timeAgo } from './ui/dom';
+import { h, $, modal, toast, menu, confirmDialog, promptDialog, timeAgo, progressOverlay } from './ui/dom';
 import * as T from './texttools';
 import { initEngine } from './compiler';
 
@@ -62,7 +62,7 @@ async function showDashboard() {
     h('button', { class: 'action-tile', onclick }, h('span', { class: 'action-icon' }, icon), h('span', null, h('b', null, title), h('small', null, sub)));
   const FEATURED = ['Article', 'Typst — article', 'PLOS-style research article', 'eLife-style research article', 'IEEE conference paper', 'Nature-style article (Nature, Nature Neuroscience)', 'Thesis / dissertation', 'Beamer — Metropolis theme', 'CV — moderncv'].filter((k) => TEMPLATES[k]);
   const featured = h('div', { class: 'tpl-strip' }, ...FEATURED.map((k) =>
-    h('button', { class: 'tpl-mini', title: `New project from “${k}”`, onclick: () => newProjectDialog('templates', k) },
+    h('button', { class: 'tpl-mini', title: `New project from “${k}”`, onclick: () => createFromBuiltin(k) },
       h('div', { class: 'tpl-mini-page' }, h('img', { src: templatePreview(k), alt: '', loading: 'lazy', onerror: (e: Event) => ((e.target as HTMLElement).style.visibility = 'hidden'),
         onload: (e: Event) => { const i = e.target as HTMLImageElement; if (i.naturalWidth > i.naturalHeight) i.classList.add('landscape'); } })),
       h('span', null, k.replace(/ \(.*\)$/, '')))),
@@ -148,6 +148,18 @@ function commandPalette(projects: Project[]) {
   input.focus();
 }
 
+/** One click on a built-in template (start page): create the project right away. */
+async function createFromBuiltin(k: string) {
+  const t = TEMPLATES[k];
+  const pr = t.assets ? progressOverlay(`Creating “${k}”`) : null;
+  try {
+    const files = await withAssets(t, (d, n) => pr?.set('Copying the class and style files…', d, n));
+    const p = await store.createProject(k.replace(/ \(.*\)$/, ''), files, { engine: t.engine || 'pdflatex', mainFile: t.main || 'main.tex' });
+    pr?.close();
+    location.hash = `#/project/${p.id}`;
+  } catch (e) { if (pr) pr.fail((e as Error).message); else toast((e as Error).message, 'error'); }
+}
+
 function newProjectDialog(initialTab: 'templates' | 'library' | 'universe' | 'gallery' | 'url' = 'templates', preselect?: string) {
   let tab = initialTab;
   let chosen = preselect && TEMPLATES[preselect] ? preselect : 'Article';
@@ -171,17 +183,20 @@ function newProjectDialog(initialTab: 'templates' | 'library' | 'universe' | 'ga
     m.close();
     location.hash = `#/project/${p.id}`;
   };
+  const busy = (title: string) => progressOverlay(title, m.el.querySelector('.modal') as HTMLElement);
   const importRepo = async (owner: string, repo: string, branch: string | undefined, opts: Partial<Project> = {}) => {
+    const pr = busy(`Importing ${owner}/${repo}`);
     try {
-      status.textContent = `Fetching ${owner}/${repo}…`;
+      pr.set('Reading the repository…');
       const br = branch || (gh.isSignedIn() ? (await gh.getRepo(owner, repo)).default_branch : 'HEAD');
-      const { files, sha } = await gh.fetchRepoFiles(owner, repo, br, (d, t) => (status.textContent = `Downloading ${d}/${t} files…`));
+      const { files, sha } = await gh.fetchRepoFiles(owner, repo, br, (d, t, b) => pr.set('Downloading files…', d, t, b));
+      pr.set('Creating the project…');
       const linked = gh.isSignedIn() && settings.get().githubUser === owner;
       await create(name.value && name.value !== 'Untitled project' ? name.value : repo, files, {
         ...opts, ...(linked ? { github: { owner, repo, branch: br, lastSha: sha } } : {}),
         ...(opts.mainFile && !(opts.mainFile in files) ? { mainFile: undefined } : {}),
       });
-    } catch (e) { status.textContent = (e as Error).message; }
+    } catch (e) { pr.fail((e as Error).message); }
   };
   const render = () => {
     const f = search.value.toLowerCase();
@@ -195,7 +210,7 @@ function newProjectDialog(initialTab: 'templates' | 'library' | 'universe' | 'ga
         h('div', { class: 'row', style: 'flex-wrap:wrap;margin-bottom:8px' }, ...['All', ...TEMPLATE_CATEGORIES].map((c) =>
           h('button', { class: `btn ${c === cat ? 'primary' : ''}`, style: 'padding:3px 10px;font-size:12px', onclick: () => { cat = c; render(); } }, c))),
         h('div', { class: 'template-grid' },
-          ...list.map(([k, t]) => h('div', { class: `template-card ${k === chosen ? 'sel' : ''}`, title: `${k} — double-click to create`, onclick: () => { chosen = k; render(); }, ondblclick: () => createFromTemplate() },
+          ...list.map(([k, t]) => h('div', { class: `template-card ${k === chosen ? 'sel' : ''}`, title: `${k} — click to create`, onclick: () => { chosen = k; createFromTemplate(); }, },
             h('div', { class: 'thumb' }, h('img', { src: templatePreview(k), alt: `Preview of ${k}`, loading: 'lazy', onerror: (e: Event) => ((e.target as HTMLElement).parentElement!.classList.add('none')) })),
             h('b', null, k), h('div', { class: 'small muted' }, t.description),
             h('div', { class: 'small', style: 'margin-top:4px;color:var(--fg-2)' }, t.category, t.engine ? ` · ${t.engine}` : '', t.assets ? ' · includes class files' : '')))));
@@ -276,25 +291,30 @@ function newProjectDialog(initialTab: 'templates' | 'library' | 'universe' | 'ga
     body.replaceChildren(h('label', { class: 'field' }, h('span', null, 'Project name'), name), tabs, tab !== 'url' ? h('div', { style: 'margin-bottom:8px' }, search) : '', content, status);
   };
   const createFromLibrary = async (t: LibraryTemplate) => {
+    const pr = busy(`Downloading ${t.title}`);
     try {
-      status.textContent = `Downloading ${t.title}…`;
-      const files = await fetchLibraryTemplate(libRepo, t, (d, n) => (status.textContent = `Downloading ${t.title}: ${d}/${n} files…`));
+      pr.set(`From ${libRepo}…`);
+      const files = await fetchLibraryTemplate(libRepo, t, (d, n, b) => pr.set(d < t.files.length ? 'Template files…' : 'TeX packages it needs…', d, n, b));
+      pr.set('Creating the project…');
       await create(name.value && name.value !== 'Untitled project' ? name.value : t.title, files, { engine: (t.engine as Project['engine']) || 'pdflatex', mainFile: t.main, ...(t.vendored?.length ? { texPackages: t.vendored } : {}) });
-    } catch (e) { status.textContent = (e as Error).message; }
+    } catch (e) { pr.fail((e as Error).message); }
   };
   const createFromUniverse = async (u: UniverseTemplate) => {
+    const pr = busy(`Downloading ${u.name} ${u.version}`);
     try {
-      status.textContent = `Downloading ${u.name} ${u.version} from Typst Universe…`;
-      const { files, main } = await fetchUniverseTemplate(u);
+      pr.set('From Typst Universe…');
+      const { files, main } = await fetchUniverseTemplate(u, (l, n) => pr.set('From Typst Universe…', n ? l : undefined, n || undefined, l));
+      pr.set('Creating the project…');
       await create(name.value && name.value !== 'Untitled project' ? name.value : u.name, files, { engine: 'typst', mainFile: main });
-    } catch (e) { status.textContent = (e as Error).message; }
+    } catch (e) { pr.fail((e as Error).message); }
   };
   const createFromTemplate = async () => {
     const t = TEMPLATES[chosen];
+    const pr = t.assets ? busy(`Creating “${chosen}”`) : null;
     try {
-      status.textContent = t.assets ? 'Copying class files…' : '';
-      await create(name.value || chosen, await withAssets(t), { engine: t.engine || 'pdflatex', mainFile: t.main || 'main.tex' });
-    } catch (e) { status.textContent = (e as Error).message; }
+      const files = await withAssets(t, (d, n) => pr?.set('Copying the class and style files…', d, n));
+      await create(name.value && name.value !== 'Untitled project' ? name.value : chosen, files, { engine: t.engine || 'pdflatex', mainFile: t.main || 'main.tex' });
+    } catch (e) { if (pr) pr.fail((e as Error).message); else toast((e as Error).message, 'error'); }
   };
   search.oninput = () => { const pos = search.selectionStart; render(); search.focus(); search.setSelectionRange(pos, pos); };
   render();
@@ -326,13 +346,15 @@ function importFromGithub() {
   if (!gh.isSignedIn()) return githubLoginDialog(() => importFromGithub());
   const status = h('div', { class: 'small muted', style: 'margin-top:8px' });
   const m = modal('Import from GitHub', h('div', null, repoPicker(async (r) => {
+    const pr = progressOverlay(`Importing ${r.full_name}`, m.el.querySelector('.modal') as HTMLElement);
     try {
-      status.textContent = `Fetching ${r.full_name}…`;
-      const { files, sha } = await gh.fetchRepoFiles(r.owner.login, r.name, r.default_branch, (d, t) => (status.textContent = `Downloading ${d}/${t}`));
+      pr.set('Reading the repository…');
+      const { files, sha } = await gh.fetchRepoFiles(r.owner.login, r.name, r.default_branch, (d, t, b) => pr.set('Downloading files…', d, t, b));
+      pr.set('Creating the project…');
       const p = await store.createProject(r.name, files, { github: { owner: r.owner.login, repo: r.name, branch: r.default_branch, lastSha: sha } });
       m.close();
       location.hash = `#/project/${p.id}`;
-    } catch (e) { status.textContent = (e as Error).message; }
+    } catch (e) { pr.fail((e as Error).message); }
   }), status), [{ label: 'Cancel' }], { wide: true });
 }
 

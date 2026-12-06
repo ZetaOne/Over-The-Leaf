@@ -9,7 +9,7 @@ import { THEMES } from './themes';
 import { resetEngine, initEngine } from './compiler';
 import { clearAllPackageCache } from 'texlyre-busytex';
 import * as T from './texttools';
-import { h, modal, toast, confirmDialog, promptDialog, timeAgo } from './ui/dom';
+import { h, modal, toast, confirmDialog, promptDialog, timeAgo, progressOverlay } from './ui/dom';
 
 export function installDialogs(app: App) {
   const d = { share: () => shareDialog(app), github: () => githubDialog(app), folder: () => folderDialog(app), settings: () => settingsDialog(app) };
@@ -146,7 +146,10 @@ function githubDialog(app: App) {
         if (head && head !== link.lastSha && !(await confirmDialog('Remote has new commits', 'GitHub has commits you have not pulled. Pushing will replace the remote files with your version (history is kept on GitHub). Continue?', 'Push anyway', true))) return;
       }
       const files = app.fileRecord();
-      const sha = await gh.pushFiles(link.owner, link.repo, link.branch, files, message, (s) => (status.textContent = s));
+      const pr = progressOverlay(`Pushing to ${link.owner}/${link.repo}`, m.el.querySelector('.modal') as HTMLElement);
+      pr.set('Comparing with GitHub…');
+      const sha = await gh.pushFiles(link.owner, link.repo, link.branch, files, message, (s, d, t) => pr.set(s, d, t)).catch((e) => { pr.fail((e as Error).message); throw e; });
+      pr.close();
       await app.updateProject({ github: { ...link, lastSha: sha } });
       status.textContent = `Pushed ${sha.slice(0, 7)}`;
       toast('Pushed to GitHub', 'success');
@@ -158,7 +161,10 @@ function githubDialog(app: App) {
     if (!(await confirmDialog('Pull from GitHub', 'Replace the project files with the version on GitHub? Your current state is saved to History first.', 'Pull'))) return;
     try {
       await store.takeSnapshot(app.project!.id, 'Before GitHub pull');
-      const { files, sha } = await gh.fetchRepoFiles(link.owner, link.repo, link.branch, (dn, t) => (status.textContent = `Downloading ${dn}/${t}`));
+      const pr = progressOverlay(`Pulling ${link.owner}/${link.repo}`, m.el.querySelector('.modal') as HTMLElement);
+      pr.set('Reading the repository…');
+      const { files, sha } = await gh.fetchRepoFiles(link.owner, link.repo, link.branch, (dn, t, b) => pr.set('Downloading files…', dn, t, b)).catch((e) => { pr.fail((e as Error).message); throw e; });
+      pr.close();
       for (const path of [...app.files.keys()]) if (!(path in files) && !path.startsWith('.overtheleaf/')) await app.removeFile(path, 'ui');
       for (const [path, c] of Object.entries(files)) app.setFile(path, c, 'ui');
       await app.updateProject({ github: { ...link, lastSha: sha } });

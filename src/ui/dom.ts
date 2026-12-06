@@ -122,3 +122,45 @@ export function download(name: string, data: BlobPart, type = 'application/octet
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
+
+export const fmtBytes = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+
+export interface Progress {
+  /** Update the label; with `total`, the bar shows done/total (otherwise it animates). `bytes` adds a size readout. */
+  set(label: string, done?: number, total?: number, bytes?: number): void;
+  /** Show an error in place of the bar (and as a toast); the overlay stays until closed. */
+  fail(message: string): void;
+  close(): void;
+}
+
+/** A progress overlay for downloads and uploads. Covers `host` (a dialog) or, by default, the whole page,
+ *  so the user always sees that something is happening and can't start a second transfer by accident. */
+export function progressOverlay(title: string, host?: HTMLElement | null): Progress {
+  const label = h('div', { class: 'small' });
+  const fill = h('div', { class: 'pfill' });
+  const bar = h('div', { class: 'pbar indeterminate', role: 'progressbar', 'aria-label': title }, fill);
+  const detail = h('div', { class: 'small muted' });
+  const card = h('div', { class: 'progress-card' }, h('b', null, title), label, bar, detail);
+  const overlay = h('div', { class: `progress-overlay ${host ? 'in-host' : ''}` }, card);
+  (host || document.body).appendChild(overlay);
+  return {
+    set(text, done, total, bytes) {
+      label.textContent = text;
+      if (total) {
+        bar.classList.remove('indeterminate');
+        const pct = Math.min(100, Math.round((100 * (done || 0)) / total));
+        fill.style.width = `${pct}%`;
+        bar.setAttribute('aria-valuenow', String(pct));
+      } else bar.classList.add('indeterminate');
+      detail.textContent = [total ? `${done || 0} / ${total}` : '', bytes ? fmtBytes(bytes) : ''].filter(Boolean).join(' · ');
+    },
+    fail(message) {
+      bar.remove(); detail.remove();
+      label.className = 'small error-text';
+      label.textContent = message;
+      card.append(h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:6px' }, h('button', { class: 'btn', onclick: () => overlay.remove() }, 'Close')));
+      toast(message, 'error', 6000);
+    },
+    close() { overlay.remove(); },
+  };
+}
