@@ -251,6 +251,8 @@ export function settingsDialog(app: App | null) {
           h('option', { value: 'recommended' }, 'Recommended — more fonts & packages (~205 MB)'),
           h('option', { value: 'extra' }, 'Extra — most of TeX Live (~350 MB)')))),
         h('p', { class: 'small muted' }, 'Changing bundles restarts the engine. Bundles are cached in the browser after the first download.'),
+        field('Fetch missing TeX files from (on-demand TeX Live; empty = off)', bind('texliveEndpoint', h('input', { class: 'input', placeholder: 'https://otl-texlive.<you>.workers.dev' }))),
+        h('p', { class: 'small muted' }, 'When a package, font or style isn’t in the bundles, TeX asks this server for just that file (like MiKTeX’s install-on-the-fly). The dev server provides /texlive; for the live site deploy worker/texlive-proxy.js (see README). Only file names are sent.'),
         h('button', { class: 'btn', onclick: () => { resetEngine(); toast('Engine restarted'); app?.compile(); } }, 'Restart TeX engine')),
       GitHub: () => h('div', null,
         gh.isSignedIn() ? h('p', null, 'Signed in as ', h('b', null, settings.get().githubUser), ' ', h('button', { class: 'btn', onclick: () => { gh.signOut(); render(); } }, 'Sign out'))
@@ -293,6 +295,7 @@ export function settingsDialog(app: App | null) {
 // ================= Reset everything =================
 function resetPane(app: App | null): HTMLElement {
   const keepTex = h('input', { type: 'checkbox', checked: true }) as HTMLInputElement;
+  const keepAuth = h('input', { type: 'checkbox', checked: true }) as HTMLInputElement;
   const confirmBox = h('input', { class: 'input', placeholder: 'Type RESET to enable the button', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
   const go = h('button', { class: 'btn danger', disabled: true }, '⚠ Erase everything and start from scratch') as HTMLButtonElement;
   const counts = h('ul', { class: 'small' }, h('li', null, 'Counting…'));
@@ -302,8 +305,8 @@ function resetPane(app: App | null): HTMLElement {
     counts.replaceChildren(
       h('li', null, h('b', null, `${projects.length} project(s)`), ' with all their files, version history, comments and review notes'),
       h('li', null, h('b', null, `${tpls.length} saved template(s)`), ` and ${pkgs.length} cached TeX package(s)`),
-      h('li', null, 'All settings: theme, editor options, template library, agent bridge pairing'),
-      h('li', null, 'Your GitHub sign-in on this browser' + (settings.get().githubUser ? ` (${settings.get().githubUser})` : '')),
+      h('li', null, 'All settings: theme, editor options and compiler options'),
+      h('li', null, 'Unless kept below: your GitHub sign-in' + (settings.get().githubUser ? ` (${settings.get().githubUser})` : '') + ', access token, template library repo, agent bridge pairing token and TeX Live endpoint'),
       h('li', null, 'Links to local folders (the folders and files on your disk are not touched)'),
       h('li', null, 'Unless kept below: the downloaded TeX Live engine (~100–350 MB, downloaded again on the next compile)'));
   })();
@@ -311,7 +314,7 @@ function resetPane(app: App | null): HTMLElement {
     const projects = await store.listProjects();
     if (!(await confirmDialog('Last chance', `This permanently deletes ${projects.length} project(s) and everything else listed from this browser. It cannot be undone, and there is no recycle bin. Did you download a backup?`, 'Erase everything', true))) return;
     go.disabled = true; go.textContent = 'Erasing…';
-    try { await resetEverything(keepTex.checked); }
+    try { await resetEverything(keepTex.checked, keepAuth.checked); }
     catch (e) { toast(`Reset failed: ${(e as Error).message}`, 'error', 8000); go.disabled = false; go.textContent = '⚠ Erase everything and start from scratch'; }
   };
   void app;
@@ -325,12 +328,21 @@ function resetPane(app: App | null): HTMLElement {
     h('h4', null, '1. Back up first (recommended)'),
     h('button', { class: 'btn primary', onclick: async () => { try { const n = await (await import('./projects-view')).backupEverything(); toast(`Backup downloaded (${n} files)`, 'success'); } catch (e) { toast((e as Error).message, 'error'); } } }, '⤓ Download a backup of all projects (.zip)'),
     h('h4', null, '2. Choose'),
+    h('label', { class: 'check-row' }, keepAuth, 'Keep my sign-in and keys (GitHub login and token, library repo, agent bridge token)'),
     h('label', { class: 'check-row' }, keepTex, 'Keep the downloaded TeX Live engine (avoids re-downloading 100–350 MB)'),
     h('h4', null, '3. Confirm'),
     confirmBox, h('div', { style: 'height:8px' }), go);
 }
 
-async function resetEverything(keepTex: boolean) {
+/** Settings that make up "who I am and what I'm connected to"; kept by Reset unless asked otherwise. */
+const AUTH_KEYS = ['githubToken', 'githubUser', 'githubClientId', 'githubOAuthProxy', 'libraryRepo', 'agentBridge', 'agentBridgeUrl', 'agentBridgeToken', 'texliveEndpoint', 'displayName'] as const;
+
+async function resetEverything(keepTex: boolean, keepAuth: boolean) {
+  // Only what the user actually stored, so built-in defaults (e.g. a new OAuth client id) still apply later.
+  const stored: Record<string, unknown> = JSON.parse(localStorage.getItem('otl-settings') || '{}');
+  const kept: Record<string, unknown> = {};
+  if (keepAuth) for (const k of AUTH_KEYS) if (k in stored) kept[k] = stored[k];
+  const level = keepTex ? localStorage.getItem('otl-auto-tex-level') : null;
   resetEngine();
   await store.closeDb();
   const del = (name: string) => new Promise<void>((resolve, reject) => {
@@ -345,6 +357,8 @@ async function resetEverything(keepTex: boolean) {
   await Promise.race([Promise.all([...names].map(del)), new Promise((_, rej) => setTimeout(() => rej(new Error('another tab is still using the data; close other Over-The-Leaf tabs and try again')), 15000))]);
   localStorage.clear();
   sessionStorage.clear();
+  if (keepAuth) localStorage.setItem('otl-settings', JSON.stringify(kept));
+  if (level) localStorage.setItem('otl-auto-tex-level', level);
   if (!keepTex) {
     try { await clearAllPackageCache(); } catch { /* already gone */ }
     try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache API */ }
