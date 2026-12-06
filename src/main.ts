@@ -5,6 +5,7 @@ import { applyTheme, THEMES } from './themes';
 import { App, leafLogo, githubMark } from './app';
 import { installDialogs, githubLoginDialog, repoPicker, settingsDialog, restoreSnapshot } from './dialogs';
 import { TEMPLATES, TEMPLATE_CATEGORIES, loadGallery, withAssets, templatePreview, type GalleryEntry } from './templates';
+import { projectsSection, savedTemplateCards, createFromUserTemplate } from './projects-view';
 import { loadLibrary, libraryThumb, fetchLibraryTemplate, type LibraryTemplate } from './library';
 import { loadUniverse, fetchUniverseTemplate, universeThumb, universePage, type UniverseTemplate } from './universe';
 import * as gh from './github';
@@ -26,34 +27,6 @@ async function showDashboard() {
   await app.closeProject();
   document.title = 'Over-The-Leaf';
   const projects = await store.listProjects();
-  const q = h('input', { class: 'input dash-filter', placeholder: 'Filter projects…' });
-  const grid = h('div', { class: 'cards' });
-  let showArchived = false;
-  const render = () => {
-    const f = q.value.toLowerCase();
-    const list = projects.filter((p) => !!p.archived === showArchived && p.name.toLowerCase().includes(f));
-    grid.replaceChildren(...(list.length ? list.map(projectCard) : [h('div', { class: 'empty-recent' },
-      h('b', null, projects.length ? 'No matching projects' : 'No projects yet'),
-      h('span', { class: 'muted' }, projects.length ? 'Try another filter.' : 'Start with a blank document or pick one of the templates above.'))]));
-  };
-  const projectCard = (p: Project) => h('div', { class: 'card', onclick: () => (location.hash = `#/project/${p.id}`) },
-    h('div', { class: 'card-doc' }, h('span', null, p.engine === 'typst' ? 't' : 'TeX')),
-    h('div', { class: 'card-body' },
-      h('h3', { title: p.name }, p.name),
-      h('div', { class: 'small muted' }, `Edited ${timeAgo(p.updated)}`),
-      h('div', { class: 'card-tags' },
-        h('span', { class: 'tag' }, p.engine),
-        p.github ? h('span', { class: 'tag' }, githubMark(), ` ${p.github.repo}`) : h('span', { class: 'tag' }, 'local'))),
-    h('button', { class: 'icon-btn more', title: 'More', onclick: (e: Event) => { e.stopPropagation(); cardMenu(e.currentTarget as HTMLElement, p); } }, '⋯'));
-  const cardMenu = (anchor: HTMLElement, p: Project) => menu(anchor, [
-    { label: 'Open', onClick: () => (location.hash = `#/project/${p.id}`) },
-    { label: 'Rename…', onClick: async () => { const n = await promptDialog('Rename', 'Name', p.name); if (n) { p.name = n; await store.saveProject(p); render(); } } },
-    { label: 'Duplicate', onClick: async () => { const files = await store.filesAsRecord(p.id); await store.createProject(p.name + ' (copy)', files, { mainFile: p.mainFile, engine: p.engine }); showDashboard(); } },
-    { label: p.archived ? 'Unarchive' : 'Archive', onClick: async () => { p.archived = !p.archived; await store.saveProject(p); render(); } },
-    '-',
-    { label: 'Delete…', danger: true, onClick: async () => { if (await confirmDialog('Delete project', `Delete “${p.name}” and all its history from this browser? This cannot be undone.`, 'Delete', true)) { await store.deleteProject(p.id); showDashboard(); } } },
-  ]);
-  q.oninput = render;
   const user = settings.get().githubUser;
   const hour = new Date().getHours();
   const greeting = `${hour < 5 ? 'Working late' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'}${user ? `, ${user}` : ''}.`;
@@ -92,9 +65,7 @@ async function showDashboard() {
         h('button', { class: 'link-btn', onclick: () => newProjectDialog('universe') }, 'Typst Universe →'),
         h('button', { class: 'link-btn', onclick: () => newProjectDialog('gallery') }, 'GitHub gallery →')),
       featured,
-      h('div', { class: 'section-head' }, h('h2', null, 'Recent'), h('span', { class: 'grow' }), q,
-        h('label', { class: 'check-row small' }, h('input', { type: 'checkbox', onchange: (e: Event) => { showArchived = (e.target as HTMLInputElement).checked; render(); } }), 'Archived')),
-      grid,
+      projectsSection(projects, () => showDashboard()),
       h('div', { class: 'feature-pills' },
         ...[['🔒', 'Local-first', 'Projects live in this browser. Nothing is uploaded unless you choose to.'],
           ['𝘵', 'Typst built in', 'Official Typst compiler in WebAssembly: live preview, Universe templates, LaTeX→Typst conversion.'],
@@ -107,7 +78,6 @@ async function showDashboard() {
           ['🎨', `${THEMES.length} themes`, 'Vim/Emacs keys; dark PDF mode.']].map(([i, t, d]) => h('span', { class: 'pill', title: d }, `${i} ${t}`))),
     )),
   );
-  render();
   // Start fetching the engine in the background so the first compile is quick.
   setTimeout(() => initEngine().catch(() => {}), 1500);
 }
@@ -160,7 +130,7 @@ async function createFromBuiltin(k: string) {
   } catch (e) { if (pr) pr.fail((e as Error).message); else toast((e as Error).message, 'error'); }
 }
 
-function newProjectDialog(initialTab: 'templates' | 'library' | 'universe' | 'gallery' | 'url' = 'templates', preselect?: string) {
+function newProjectDialog(initialTab: 'templates' | 'saved' | 'library' | 'universe' | 'gallery' | 'url' = 'templates', preselect?: string) {
   let tab = initialTab;
   let chosen = preselect && TEMPLATES[preselect] ? preselect : 'Article';
   let cat = 'All';
@@ -169,6 +139,8 @@ function newProjectDialog(initialTab: 'templates' | 'library' | 'universe' | 'ga
   let universeError = '';
   let ucat = 'paper';
   let galleryError = '';
+  let saved: store.UserTemplate[] = [];
+  store.listUserTemplates().then((t) => { saved = t; if (t.length || tab === 'saved') render(); });
   let library: LibraryTemplate[] | null = null;
   let libraryError = '';
   let lcat = 'All';
@@ -201,7 +173,7 @@ function newProjectDialog(initialTab: 'templates' | 'library' | 'universe' | 'ga
   const render = () => {
     const f = search.value.toLowerCase();
     const tabs = h('div', { class: 'tabs' },
-      ...([['templates', `Templates (${Object.keys(TEMPLATES).length})`], ...(libRepo ? [['library', library ? `My library (${library.filter((t) => t.compiles !== false).length})` : 'My library']] as const : []), ['universe', universe ? `Typst Universe (${universe.length})` : 'Typst Universe'], ['gallery', gallery ? `GitHub gallery (${gallery.length})` : 'GitHub gallery'], ['url', 'From GitHub URL']] as const).map(([k, l]) =>
+      ...([['templates', `Templates (${Object.keys(TEMPLATES).length})`], ...(saved.length ? [['saved', `Saved (${saved.length})`]] as const : []), ...(libRepo ? [['library', library ? `My library (${library.filter((t) => t.compiles !== false).length})` : 'My library']] as const : []), ['universe', universe ? `Typst Universe (${universe.length})` : 'Typst Universe'], ['gallery', gallery ? `GitHub gallery (${gallery.length})` : 'GitHub gallery'], ['url', 'From GitHub URL']] as const).map(([k, l]) =>
         h('button', { class: tab === k ? 'active' : '', onclick: () => { tab = k; render(); } }, l)));
     let content: HTMLElement;
     if (tab === 'templates') {
@@ -214,6 +186,11 @@ function newProjectDialog(initialTab: 'templates' | 'library' | 'universe' | 'ga
             h('div', { class: 'thumb' }, h('img', { src: templatePreview(k), alt: `Preview of ${k}`, loading: 'lazy', onerror: (e: Event) => ((e.target as HTMLElement).parentElement!.classList.add('none')) })),
             h('b', null, k), h('div', { class: 'small muted' }, t.description),
             h('div', { class: 'small', style: 'margin-top:4px;color:var(--fg-2)' }, t.category, t.engine ? ` · ${t.engine}` : '', t.assets ? ' · includes class files' : '')))));
+    } else if (tab === 'saved') {
+      const list = saved.filter((t) => t.name.toLowerCase().includes(f));
+      content = list.length ? h('div', null, h('p', { class: 'small muted' }, 'Templates you saved from your own projects (⋯ → Save as template). Click to create.'),
+        savedTemplateCards(list, async (t) => { m.close(); await createFromUserTemplate(t, name.value && name.value !== 'Untitled project' ? name.value : undefined); }))
+        : h('p', { class: 'muted' }, 'No saved templates yet. In a project, use Export ▾ → Save as template…');
     } else if (tab === 'library') {
       if (!library) {
         if (!libraryError) loadLibrary(libRepo).then((l) => { library = l; render(); }).catch((e) => { libraryError = (e as Error).message; render(); });

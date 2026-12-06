@@ -12,6 +12,8 @@ export interface Project {
   mainFile: string;
   engine: Engine;
   tags?: string[];
+  /** User-chosen group (folder) shown on the dashboard. */
+  group?: string;
   archived?: boolean;
   github?: { owner: string; repo: string; branch: string; lastSha?: string };
   collabRoom?: string;
@@ -39,7 +41,7 @@ export interface Snapshot {
 }
 
 const DB_NAME = 'over-the-leaf';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 let dbPromise: Promise<IDBDatabase> | null = null;
 
 function db(): Promise<IDBDatabase> {
@@ -54,6 +56,7 @@ function db(): Promise<IDBDatabase> {
         if (!has('snapshots')) d.createObjectStore('snapshots', { keyPath: 'id' }).createIndex('byProject', 'projectId');
         if (!has('handles')) d.createObjectStore('handles'); // FileSystemDirectoryHandle per project
         if (!has('texpkgs')) d.createObjectStore('texpkgs'); // TeX Live package name → { file name: bytes }
+        if (!has('usertemplates')) d.createObjectStore('usertemplates', { keyPath: 'id' }); // projects saved as templates
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -363,3 +366,46 @@ export async function loadTexPackages(names: string[]): Promise<{ files: Record<
   }
   return { files, missing };
 }
+
+export async function listTexPackages(): Promise<{ name: string; files: number; bytes: number }[]> {
+  const t = await tx('texpkgs');
+  const st = t.objectStore('texpkgs');
+  const [keys, vals] = await Promise.all([wrap(st.getAllKeys()), wrap(st.getAll() as IDBRequest<Record<string, Uint8Array>[]>)]);
+  return keys.map((k, i) => ({ name: String(k), files: Object.keys(vals[i]).length, bytes: Object.values(vals[i]).reduce((a, f) => a + f.length, 0) }));
+}
+export async function deleteTexPackage(name: string) {
+  pkgMemo.delete(name);
+  const t = await tx('texpkgs', 'readwrite');
+  await wrap(t.objectStore('texpkgs').delete(name));
+}
+
+// ---- Saved templates (a project's files kept for reuse) ----------------------------------------
+export interface UserTemplate {
+  id: string; name: string; created: number; engine: Engine; mainFile: string;
+  description?: string; texPackages?: string[]; files: Record<string, FileContent>;
+}
+export async function saveUserTemplate(tpl: Omit<UserTemplate, 'id' | 'created'> & Partial<Pick<UserTemplate, 'id' | 'created'>>): Promise<UserTemplate> {
+  const full: UserTemplate = { id: uid(), created: Date.now(), ...tpl };
+  const t = await tx('usertemplates', 'readwrite');
+  await wrap(t.objectStore('usertemplates').put(full));
+  return full;
+}
+export async function listUserTemplates(): Promise<UserTemplate[]> {
+  const t = await tx('usertemplates');
+  return ((await wrap(t.objectStore('usertemplates').getAll())) as UserTemplate[]).sort((a, b) => b.created - a.created);
+}
+export async function deleteUserTemplate(id: string) {
+  const t = await tx('usertemplates', 'readwrite');
+  await wrap(t.objectStore('usertemplates').delete(id));
+}
+/** Approximate bytes a project's files take (for the Storage view). */
+export async function projectSize(projectId: string): Promise<number> {
+  return (await listFiles(projectId)).reduce((a, f) => a + (typeof f.content === 'string' ? new Blob([f.content]).size : f.content.length), 0);
+}
+
+/** Close the database connection (needed before deleting the whole database). */
+export async function closeDb() {
+  const p = dbPromise; dbPromise = null;
+  try { (await p)?.close(); } catch { /* never opened */ }
+}
+export const DATABASE_NAME = DB_NAME;

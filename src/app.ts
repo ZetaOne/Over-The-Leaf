@@ -913,6 +913,8 @@ export class App {
       { label: 'Download source (.zip)', onClick: () => this.downloadZip() },
       { label: 'Download log', disabled: !this.lastCompile, onClick: () => download('output.log', this.lastCompile!.log, 'text/plain') },
       { label: 'Word count (whole project)…', onClick: () => this.wordCountDialog() },
+      '-',
+      { label: 'Save as template…', onClick: () => import('./projects-view').then((m) => m.saveAsTemplate(this.project!, Object.fromEntries(this.files))) },
     ]);
   }
 

@@ -217,7 +217,7 @@ async function folderDialog(app: App) {
 // ================= Settings =================
 export function settingsDialog(app: App | null) {
   const s = settings.get();
-  const tabs = ['Appearance', 'Editor', 'Compiler', 'GitHub', 'Agents', 'Storage'];
+  const tabs = ['Appearance', 'Editor', 'Compiler', 'GitHub', 'Agents', 'Storage', 'Reset'];
   let active = 'Appearance';
   const body = h('div');
   const bind = <K extends keyof Settings>(k: K, el: HTMLInputElement | HTMLSelectElement, conv: (v: string) => Settings[K] = (v) => v as Settings[K]) => {
@@ -280,6 +280,7 @@ export function settingsDialog(app: App | null) {
         } }, 'Clear cached TeX Live bundles'));
         return el;
       },
+      Reset: () => resetPane(app),
     };
     body.replaceChildren(h('div', { class: 'tabs' }, tabs.map((t) => h('button', { class: t === active ? 'active' : '', onclick: () => { active = t; render(); } }, t))), panes[active]());
   };
@@ -287,6 +288,70 @@ export function settingsDialog(app: App | null) {
   const off = settings.on((_n, changed) => { if (changed.includes('texPackages')) { resetEngine(); initEngine().catch(() => {}); } });
   modal('Settings', body, [{ label: 'Done' }], { wide: true, onClose: () => off() });
   void s;
+}
+
+// ================= Reset everything =================
+function resetPane(app: App | null): HTMLElement {
+  const keepTex = h('input', { type: 'checkbox', checked: true }) as HTMLInputElement;
+  const confirmBox = h('input', { class: 'input', placeholder: 'Type RESET to enable the button', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
+  const go = h('button', { class: 'btn danger', disabled: true }, '⚠ Erase everything and start from scratch') as HTMLButtonElement;
+  const counts = h('ul', { class: 'small' }, h('li', null, 'Counting…'));
+  confirmBox.oninput = () => (go.disabled = confirmBox.value.trim() !== 'RESET');
+  (async () => {
+    const [projects, tpls, pkgs] = await Promise.all([store.listProjects(), store.listUserTemplates(), store.listTexPackages()]);
+    counts.replaceChildren(
+      h('li', null, h('b', null, `${projects.length} project(s)`), ' with all their files, version history, comments and review notes'),
+      h('li', null, h('b', null, `${tpls.length} saved template(s)`), ` and ${pkgs.length} cached TeX package(s)`),
+      h('li', null, 'All settings: theme, editor options, template library, agent bridge pairing'),
+      h('li', null, 'Your GitHub sign-in on this browser' + (settings.get().githubUser ? ` (${settings.get().githubUser})` : '')),
+      h('li', null, 'Links to local folders (the folders and files on your disk are not touched)'),
+      h('li', null, 'Unless kept below: the downloaded TeX Live engine (~100–350 MB, downloaded again on the next compile)'));
+  })();
+  go.onclick = async () => {
+    const projects = await store.listProjects();
+    if (!(await confirmDialog('Last chance', `This permanently deletes ${projects.length} project(s) and everything else listed from this browser. It cannot be undone, and there is no recycle bin. Did you download a backup?`, 'Erase everything', true))) return;
+    go.disabled = true; go.textContent = 'Erasing…';
+    try { await resetEverything(keepTex.checked); }
+    catch (e) { toast(`Reset failed: ${(e as Error).message}`, 'error', 8000); go.disabled = false; go.textContent = '⚠ Erase everything and start from scratch'; }
+  };
+  void app;
+  return h('div', { class: 'reset-pane' },
+    h('div', { class: 'danger-box' },
+      h('h3', null, '⚠ Reset Over-The-Leaf to a fresh install'),
+      h('p', null, 'This permanently deletes, from ', h('b', null, 'this browser only'), ':'),
+      counts,
+      h('p', { class: 'small' }, h('b', null, 'Not affected: '), 'repositories on GitHub, files in linked local folders, copies your collaborators have, and other browsers or computers.'),
+      h('p', { class: 'small' }, h('b', null, 'This cannot be undone.'), ' Projects that were never pushed to GitHub or downloaded exist only here.')),
+    h('h4', null, '1. Back up first (recommended)'),
+    h('button', { class: 'btn primary', onclick: async () => { try { const n = await (await import('./projects-view')).backupEverything(); toast(`Backup downloaded (${n} files)`, 'success'); } catch (e) { toast((e as Error).message, 'error'); } } }, '⤓ Download a backup of all projects (.zip)'),
+    h('h4', null, '2. Choose'),
+    h('label', { class: 'check-row' }, keepTex, 'Keep the downloaded TeX Live engine (avoids re-downloading 100–350 MB)'),
+    h('h4', null, '3. Confirm'),
+    confirmBox, h('div', { style: 'height:8px' }), go);
+}
+
+async function resetEverything(keepTex: boolean) {
+  resetEngine();
+  await store.closeDb();
+  const del = (name: string) => new Promise<void>((resolve, reject) => {
+    const r = indexedDB.deleteDatabase(name);
+    r.onsuccess = () => resolve();
+    r.onerror = () => reject(r.error);
+    r.onblocked = () => toast('Waiting for other Over-The-Leaf tabs to close…', 'info', 8000);
+  });
+  const names = new Set([store.DATABASE_NAME]);
+  try { for (const d of (await indexedDB.databases?.()) || []) if (d.name) names.add(d.name); } catch { /* not supported: delete what we know */ }
+  if (!keepTex) names.add('EM_PRELOAD_CACHE'); else names.delete('EM_PRELOAD_CACHE');
+  await Promise.race([Promise.all([...names].map(del)), new Promise((_, rej) => setTimeout(() => rej(new Error('another tab is still using the data; close other Over-The-Leaf tabs and try again')), 15000))]);
+  localStorage.clear();
+  sessionStorage.clear();
+  if (!keepTex) {
+    try { await clearAllPackageCache(); } catch { /* already gone */ }
+    try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache API */ }
+    try { for (const r of (await navigator.serviceWorker?.getRegistrations()) || []) await r.unregister(); } catch { /* none */ }
+  }
+  location.replace(import.meta.env.BASE_URL + '#/');
+  location.reload();
 }
 
 // ================= Drawers =================
