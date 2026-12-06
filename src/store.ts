@@ -304,6 +304,8 @@ export interface Settings {
   googleDriveFullAccess: boolean;
   draftMode: boolean;
   stopOnFirstError: boolean;
+  /** Visual (rich) view of LaTeX in the editor */
+  visualMode: boolean;
 }
 
 const DEFAULTS: Settings = {
@@ -336,6 +338,7 @@ const DEFAULTS: Settings = {
   googleDriveFullAccess: false,
   draftMode: false,
   stopOnFirstError: false,
+  visualMode: false,
 };
 
 const SETTINGS_KEY = 'otl-settings';

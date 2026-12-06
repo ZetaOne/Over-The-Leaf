@@ -25,6 +25,8 @@ import type { Awareness } from 'y-protocols/awareness';
 import { settings, type Settings } from './store';
 import type { Diagnostic } from './compiler';
 import { COMMANDS, ENVIRONMENTS, PACKAGES } from './latex-data';
+import { trackField, trackConfig, trackExtension, setChanges, untracked, trackAs, acceptChanges, rejectChanges, validChanges, minimalChanges, type Change } from './track';
+import { visualMode } from './visual';
 
 // ---------- languages ----------
 const latexLang = StreamLanguage.define(stex);
@@ -193,8 +195,13 @@ export class Editor {
   private comp = {
     lang: new Compartment(), keymap: new Compartment(), wrap: new Compartment(), font: new Compartment(),
     spell: new Compartment(), ac: new Compartment(), brackets: new Compartment(), numbers: new Compartment(),
-    readonly: new Compartment(), collab: new Compartment(),
+    readonly: new Compartment(), collab: new Compartment(), track: new Compartment(), visual: new Compartment(),
   };
+  private trackCfg = { on: false, author: 'Me' };
+  private visualOn = false;
+  /** Resolves project files for visual mode (images). */
+  fileUrl: (path: string) => string | null = () => null;
+  onTrackChange: (path: string, list: Change[]) => void = () => {};
   onChange: (path: string, content: string) => void = () => {};
   onCursor: (path: string, line: number) => void = () => {};
 
@@ -241,6 +248,8 @@ export class Editor {
       this.comp.spell.of(EditorView.contentAttributes.of({ spellcheck: String(s.spellcheck), autocorrect: 'off', autocapitalize: 'off' })),
       this.comp.readonly.of(EditorState.readOnly.of(readOnly)),
       this.comp.collab.of(collab || []),
+      trackExtension(), this.comp.track.of(trackConfig.of(this.trackCfg)),
+      this.comp.visual.of([]),
       baseTheme,
       // In Typst files, pasted LaTeX maths ($..$, \[..\], \(..\), equation/align) becomes Typst maths.
       EditorView.domEventHandlers({
@@ -263,6 +272,7 @@ export class Editor {
       EditorView.updateListener.of((u) => {
         if (!this.path) return;
         if (u.docChanged) this.onChange(this.path, u.state.doc.toString());
+        if (u.startState.field(trackField) !== u.state.field(trackField)) this.onTrackChange(this.path, u.state.field(trackField));
         if (u.selectionSet || u.docChanged) this.onCursor(this.path, u.state.doc.lineAt(u.state.selection.main.head).number);
       }),
     ];
@@ -310,6 +320,8 @@ export class Editor {
     this.view.dispatch({ effects: [
       this.comp.lang.reconfigure(typ ? typstLang() : path.endsWith('.bib') ? bibtexLang : /\.(tex|sty|cls|ltx|dtx|bbl|def)$/.test(path) ? latexLang : []),
       this.comp.ac.reconfigure(this.acFor(s, typ)),
+      this.comp.track.reconfigure(trackConfig.of(this.trackCfg)),
+      this.comp.visual.reconfigure(this.visualOn && /\.(tex|ltx)$/.test(path) ? visualMode({ fileUrl: (p) => this.fileUrl(p) }) : []),
     ] });
     this.path = path;
   }
@@ -318,9 +330,17 @@ export class Editor {
   dropCache() { this.states.clear(); }
 
   /** Replace the document content (external change, e.g. an agent or the local folder). Keeps the cursor near where it was. */
-  replaceContent(content: string) {
+  replaceContent(content: string, trackAuthor?: string) {
     const cur = this.view.state.doc.toString();
     if (cur === content) return;
+    if (trackAuthor) {
+      const path = this.path;
+      this.path = null;
+      this.view.dispatch({ changes: minimalChanges(cur, content), annotations: trackAs.of(trackAuthor) });
+      this.path = path;
+      if (path) this.onTrackChange(path, this.view.state.field(trackField));
+      return;
+    }
     // Minimal diff: common prefix/suffix.
     let a = 0;
     while (a < cur.length && a < content.length && cur[a] === content[a]) a++;
@@ -328,9 +348,36 @@ export class Editor {
     while (b < cur.length - a && b < content.length - a && cur[cur.length - 1 - b] === content[content.length - 1 - b]) b++;
     const path = this.path;
     this.path = null;
-    this.view.dispatch({ changes: { from: a, to: cur.length - b, insert: content.slice(a, content.length - b) } });
+    this.view.dispatch({ changes: { from: a, to: cur.length - b, insert: content.slice(a, content.length - b) }, annotations: untracked.of(true) });
     this.path = path;
   }
+
+  // ---------- track changes ----------
+  setTracking(on: boolean, author: string) {
+    this.trackCfg = { on, author };
+    this.view.dispatch({ effects: this.comp.track.reconfigure(trackConfig.of(this.trackCfg)) });
+  }
+  get tracking() { return this.trackCfg.on; }
+  /** Show the stored changes of the open file (without reporting them back as a change). */
+  setTrackChanges(list: Change[] | undefined) {
+    const valid = validChanges(list, this.view.state.doc.toString());
+    const cur = this.view.state.field(trackField);
+    if (JSON.stringify(cur) === JSON.stringify(valid)) return;
+    const path = this.path;
+    this.path = null;
+    this.view.dispatch({ effects: setChanges.of(valid) });
+    this.path = path;
+  }
+  trackChanges(): Change[] { return this.view.state.field(trackField); }
+  acceptChanges(ids: string[]) { acceptChanges(this.view, ids); }
+  rejectChanges(ids: string[]) { rejectChanges(this.view, ids); }
+
+  // ---------- visual mode ----------
+  setVisual(on: boolean) {
+    this.visualOn = on;
+    this.view.dispatch({ effects: this.comp.visual.reconfigure(on && this.path && /\.(tex|ltx)$/.test(this.path) ? visualMode({ fileUrl: (p) => this.fileUrl(p) }) : []) });
+  }
+  get visual() { return this.visualOn; }
 
   content() { return this.view.state.doc.toString(); }
 

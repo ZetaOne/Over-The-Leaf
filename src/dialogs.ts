@@ -547,6 +547,8 @@ function commentsDrawer(app: App, el: HTMLElement, head: (t: string, ...x: HTMLE
   el.replaceChildren(head(`Review (${all.filter((c) => !c.resolved).length})`,
     h('button', { class: `icon-btn ${showResolved ? 'active' : ''}`, title: 'Show resolved', onclick: () => { (el as HTMLElement & { _showResolved?: boolean })._showResolved = !showResolved; commentsDrawer(app, el, head); } }, '✓ resolved')),
     h('div', { class: 'pane-body' },
+      trackedSection(app),
+      h('div', { class: 'track-head' }, h('b', null, 'Comments')),
       list.length ? list.map((c) => {
         const content = app.files.get(c.path);
         const line = typeof content === 'string' ? T.reanchor(c, content) : c.line;
@@ -562,6 +564,39 @@ function commentsDrawer(app: App, el: HTMLElement, head: (t: string, ...x: HTMLE
             h('button', { class: 'icon-btn', onclick: () => app.saveComments(app.comments().filter((x) => x.id !== c.id)) }, 'Delete')));
       }) : h('p', { class: 'muted', style: 'padding:12px' }, 'No comments. Put the cursor on a line and click 💬 in the editor toolbar. Comments are stored in .overtheleaf/comments.json, so they sync through GitHub, live sessions and folder sync.'),
     ));
+}
+
+/** Tracked changes, per file, with accept/reject. */
+function trackedSection(app: App): HTMLElement {
+  const d = app.trackData();
+  if (app.current) { const live = app.editor.trackChanges(); if (live.length) d.files[app.current] = live; else delete d.files[app.current]; }
+  const entries = Object.entries(d.files).filter(([p, l]) => l.length && app.files.has(p)).sort(([a], [b]) => a.localeCompare(b));
+  const total = entries.reduce((n, [, l]) => n + l.length, 0);
+  const ago = (t: number) => timeAgo(t);
+  const snip = (t: string) => { const x = t.replace(/\s+/g, ' ').trim(); return x.length > 90 ? x.slice(0, 87) + '…' : x || '(whitespace)'; };
+  const all = (how: 'accept' | 'reject') => { for (const [p, l] of entries) app.resolveChanges(p, l.map((c) => c.id), how); };
+  return h('div', { class: 'track-section' },
+    h('div', { class: 'track-head row' },
+      h('b', { class: 'grow' }, `Tracked changes${total ? ` (${total})` : ''}`),
+      h('label', { class: 'check-row small', title: 'Keep your edits (and an agent’s) as suggestions' },
+        h('input', { type: 'checkbox', checked: d.tracking, onchange: (e: Event) => app.setTracking((e.target as HTMLInputElement).checked) }), ' Track')),
+    total ? h('div', { class: 'row', style: 'gap:6px;margin:4px 0 8px' },
+      h('button', { class: 'btn small', onclick: () => all('accept') }, '✓ Accept all'),
+      h('button', { class: 'btn small', onclick: () => all('reject') }, '✗ Reject all')) : null,
+    ...entries.flatMap(([path, l]) => [
+      h('div', { class: 'small muted', style: 'margin-top:6px' }, path),
+      ...[...l].sort((a, b) => a.from - b.from).map((c) => {
+        const content = app.files.get(path);
+        const line = typeof content === 'string' ? content.slice(0, c.from).split('\n').length : 1;
+        return h('div', { class: `change-card ${c.kind}` },
+          h('div', { class: 'row' }, h('span', { class: 'who grow' }, c.author, h('span', { class: 'small muted' }, ` ${c.kind === 'ins' ? 'inserted' : 'deleted'} · ${ago(c.time)}`))),
+          h('div', { class: `change-text ${c.kind}`, title: 'Go to the change', onclick: () => app.openFile(path, line) }, snip(c.text)),
+          h('div', { class: 'row', style: 'gap:6px;margin-top:4px' },
+            h('button', { class: 'btn small', onclick: () => app.resolveChanges(path, [c.id], 'accept') }, '✓ Accept'),
+            h('button', { class: 'btn small', onclick: () => app.resolveChanges(path, [c.id], 'reject') }, '✗ Reject')));
+      }),
+    ]),
+    !total ? h('p', { class: 'small muted' }, d.tracking ? 'Tracking is on. Edits will appear here as suggestions.' : 'Turn on ✎ Track to keep edits as suggestions that can be accepted or rejected. With an agent connected, its edits are tracked too.') : null);
 }
 
 function chatDrawer(app: App, el: HTMLElement, head: (t: string, ...x: HTMLElement[]) => HTMLElement) {

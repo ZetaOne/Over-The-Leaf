@@ -30,7 +30,7 @@
 ## Contents
 
 - [Using it](#using-it)
-  - [Start a project](#start-a-project) · [Browse templates](#browse-templates) · [Errors and SyncTeX](#errors-logs-and-synctex) · [Typst](#typst) · [Organise projects](#organise-projects) · [Themes](#themes)
+  - [Start a project](#start-a-project) · [Browse templates](#browse-templates) · [Errors and SyncTeX](#errors-logs-and-synctex) · [Typst](#typst) · [Visual mode and track changes](#visual-mode-and-track-changes) · [Organise projects](#organise-projects) · [Themes](#themes)
   - [GitHub, folders, history, collaboration](#github-folders-history-and-collaboration) · [Keyboard shortcuts](#keyboard-shortcuts) · [Where your data lives](#where-your-data-lives)
 - [Adding your own templates](#adding-your-own-templates)
 - [Install and run it yourself](#install-and-run-it-yourself)
@@ -108,6 +108,28 @@ the exact source line, and **→ PDF** highlights the exact spot. Both work acro
 
 <p align="center"><img src="docs/media/typst.gif" alt="Typing a heading, inline maths and a table into a Typst document; the PDF preview updates after each keystroke, in about 30 ms" width="800"></p>
 
+### Visual mode and track changes
+
+Two buttons in the editor toolbar:
+
+- **👁 Visual** draws LaTeX the way it will look, while the file stays plain LaTeX:
+  - headings and title as headings;
+  - `\textbf`, `\emph` and similar without their braces;
+  - list items as bullets or numbers;
+  - maths rendered with KaTeX, using your `\newcommand` macros;
+  - images from the project shown inline;
+  - `\cite`, `\ref` and `\label` as small chips.
+
+  Click or move into anything and its source appears for editing.
+- **✎ Track** keeps edits as suggestions, like *Track changes* in Overleaf or Word:
+  - insertions are underlined in green;
+  - deletions stay visible, struck through in red;
+  - hover a change, or open **💬 Review**, to accept or reject it, one at a time or all at once.
+
+  The PDF always shows the edits applied. With tracking on, edits made by an agent through the
+  bridge are tracked too, under the author *Agent*: you can let Claude Code edit and then review
+  each change. Changes are saved in `.overtheleaf/changes.json`, so they travel with the project.
+
 ### Organise projects
 
 The **Projects** section of the dashboard has four tabs:
@@ -137,7 +159,7 @@ GitHub Light, Sepia and High Contrast. **◐** in the PDF toolbar gives a dark P
 | **☁ Drive** | Keep the project in your Google Drive (*My Drive › Over-The-Leaf › project*). Works in any browser, including Firefox and Safari. Edits upload after a 2 s pause, and changes made in Drive (another computer, Drive for desktop) arrive within about 15 s. See [Google Drive sync](#google-drive-sync). |
 | **📁 Folder** | Link the project to a folder on your computer (Chrome/Edge). Edits made on disk by your own editor, git or an AI agent appear within about 2 s, and edits in the app are written back. |
 | **🕘 History** | Automatic and labelled versions, side-by-side diffs, restore a file or the whole project. |
-| **💬 Review** | Line comments with replies; resolve and re-open. They travel with the project (`.overtheleaf/comments.json`). |
+| **💬 Review** | Tracked changes to accept or reject, and line comments with replies (resolve and re-open). Both travel with the project in `.overtheleaf/`. |
 | **👥 Share** | Real-time co-editing with remote cursors and chat, peer-to-peer over WebRTC and encrypted with the room password. See [Live collaboration](#live-collaboration). |
 | **⤓** | Download the project as `.zip`, the PDF, or save the project as a template. |
 
@@ -496,6 +518,8 @@ src/
   localfolder.ts File System Access API two-way sync
   gdrive.ts      Google Drive sign-in (Google Identity Services) and two-way sync over Drive REST v3
   typst-sync.ts  exact PDF ↔ source jumps for Typst (position markers in a throwaway compile)
+  track.ts       track changes: CodeMirror field, accept/reject, line diff for agent edits
+  visual.ts      visual mode for LaTeX (decorations + KaTeX)
   tex/minted.sty listings-based stand-in for minted
   agent.ts       window API + WebSocket client for the MCP bridge
   templates*.ts  built-in templates + GitHub gallery   themes.ts   themes
@@ -509,7 +533,7 @@ docs/media/      screenshots and GIFs in this README
 ## Limitations and roadmap
 
 - No shell escape: the engine runs in a browser sandbox. `minted` is covered by a stand-in, but packages that run external programs (`svg` via Inkscape, `gnuplottex`…) won't work.
-- No visual (rich-text) editor or track changes yet. Comments and history cover review for now.
+- Visual mode is a view of the LaTeX source, not a word processor. Tables and custom environments stay as source. In a live session each person's tracked changes are recorded on their own side, and the last person to save `changes.json` wins.
 - Folder sync needs a Chromium-based browser. Other browsers can use Google Drive sync instead.
 - Typst: the bundled compiler is Typst 0.15.1. Universe templates that need a newer Typst are offered in their newest compatible version or hidden.
 - A desktop wrapper (Tauri) would remove the need for the OAuth proxy and allow larger local TeX trees.

@@ -288,3 +288,16 @@ kbd { background: var(--bg-3); border: 1px solid var(--border); border-radius: 4
 .danger-box h3 { margin: 0 0 6px; color: var(--danger, #c62828); }
 .danger-box ul { margin: 4px 0 8px 18px; padding: 0; }
 .reset-pane h4 { margin: 16px 0 6px; }
+
+/* ---------- track changes ---------- */
+.track-section { padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.track-head { padding: 6px 10px 2px; }
+.track-section .track-head { padding: 0; }
+.change-card { border: 1px solid var(--border); border-left: 3px solid #2ea043; border-radius: 6px; padding: 6px 8px; margin: 6px 0; background: var(--bg-2); }
+.change-card.del { border-left-color: #e5534b; }
+.change-card .who { font-weight: 600; font-size: 12px; }
+.change-text { font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; margin-top: 3px; cursor: pointer; word-break: break-word; }
+.change-text.ins { color: #2ea043; }
+.change-text.del { color: #e5534b; text-decoration: line-through; }
+.track-status { cursor: pointer; color: var(--accent); }
+.cm-visual .cm-content { font-variant-ligatures: common-ligatures; }

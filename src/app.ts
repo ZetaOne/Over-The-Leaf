@@ -12,6 +12,7 @@ import { compile as runCompile, forgetAux, initEngine, engineReady, type Compile
 import { CollabSession } from './collab';
 import { FolderSync, ensurePermission } from './localfolder';
 import * as T from './texttools';
+import { CHANGES_PATH, parseTrackData, trackEdit, type Change, type TrackData } from './track';
 import { h, $, modal, promptDialog, confirmDialog, toast, menu, debounce, download } from './ui/dom';
 import { THEMES } from './themes';
 import { logoElement } from './logo';
@@ -81,13 +82,22 @@ export class App {
     if (source !== 'drive') this.drive?.write(path, content);
     const editorIsLive = source === 'editor' && !!this.boundYText && this.boundYText === this.collab?.text(path);
     if (this.collab && source !== 'collab' && !editorIsLive) this.collab.setFile(path, content);
+    // With track changes on, an agent's edits become suggestions to accept or reject.
+    const trackAgent = source === 'agent' && this.trackData().tracking && typeof content === 'string' && typeof prev === 'string' && !path.startsWith('.overtheleaf/');
     if (source !== 'editor' && path === this.current && typeof content === 'string' && !(this.collab && this.collab.text(path))) {
-      this.editor.replaceContent(content);
+      this.editor.replaceContent(content, trackAgent ? 'Agent' : undefined);
+    } else if (trackAgent) {
+      this.saveTrack(path, trackEdit(prev as string, content as string, this.trackData().files[path], 'Agent'));
     }
     if (source !== 'editor' && path === this.current && typeof content !== 'string') this.showFile(path);
     if (isNew) this.renderTree();
     if (/\.(tex|typ)$/.test(path)) this.renderOutlineSoon();
     if (path === T.COMMENTS_PATH) { this.refreshCommentMarkers(); this.hooks.drawer?.(this.drawer); }
+    if (path === CHANGES_PATH) {
+      if (source !== 'ui') this.applyTrackToEditor();
+      if (this.drawer === 'comments') this.hooks.drawer?.('comments');
+      return; // bookkeeping only: no recompile
+    }
     this.scheduleAutoCompile();
     this.scheduleTypstPreview();
   }
@@ -170,6 +180,7 @@ export class App {
   }
 
   async closeProject() {
+    this.flushTrack.flush();
     this.flushSaves.flush();
     this.folder?.stop();
     this.folder = null;
@@ -191,6 +202,7 @@ export class App {
   // ================= editor / files UI =================
   openFile(path: string | undefined, line?: number) {
     if (!path || !this.files.has(path)) return;
+    this.flushTrack?.flush();
     this.current = path;
     this.showFile(path);
     if (line) this.editor.gotoLine(line);
@@ -200,6 +212,7 @@ export class App {
     this.renderTree();
     this.applyDiagnosticsToEditor();
     this.refreshCommentMarkers();
+    this.applyTrackToEditor();
   }
 
   private showFile(path: string | null) {
@@ -239,6 +252,8 @@ export class App {
       h('span', null, `Ln ${this.editor.cursorLine()}`),
       wc ? h('span', { title: 'Approximate word count of this file (main text, excluding commands and maths)' }, `${wc.words} words`) : null,
       h('span', { class: 'grow' }),
+      this.editor.tracking || this.editor.trackChanges().length ? h('span', { class: 'track-status', title: 'Open 💬 Review to accept or reject changes', onclick: () => { if (this.drawer !== 'comments') this.toggleDrawer('comments'); } },
+        `${this.editor.tracking ? '✎ Tracking changes' : '✎ Suggestions'}${this.editor.trackChanges().length ? ` · ${this.editor.trackChanges().length}` : ''}`) : null,
       this.folder ? h('span', { title: 'Synced with a folder on disk' }, '📁 folder sync') : null,
       this.drive ? h('span', { title: this.drive.lastError || `Google Drive: ${this.drive.link.folderName}` , style: this.drive.status === 'error' || this.drive.status === 'signin' ? 'color:var(--danger)' : '' },
         { idle: '☁ Drive synced', syncing: '☁ syncing…', error: '☁ Drive error', signin: '☁ Drive: sign in' }[this.drive.status]) : null,
@@ -509,6 +524,60 @@ export class App {
     this.editor.setCommentLines(this.comments().filter((c) => c.path === this.current && !c.resolved).map((c) => T.reanchor(c, content)));
   }
 
+  // ================= track changes =================
+  trackData(): TrackData { return parseTrackData(this.files.get(CHANGES_PATH)); }
+  me() { return settings.get().displayName || settings.get().githubUser || 'Me'; }
+  /** Store one file's changes in .overtheleaf/changes.json. */
+  saveTrack(path: string, list: Change[], tracking?: boolean) {
+    const d = this.trackData();
+    if (tracking !== undefined) d.tracking = tracking;
+    if (list.length) d.files[path] = list; else delete d.files[path];
+    if (!d.tracking && !Object.keys(d.files).length && !this.files.has(CHANGES_PATH)) return;
+    this.setFile(CHANGES_PATH, JSON.stringify(d, null, 1), 'ui');
+  }
+  private applyTrackToEditor() {
+    if (!this.editor || !this.current) return;
+    const d = this.trackData();
+    if (this.editor.tracking !== d.tracking) this.editor.setTracking(d.tracking, this.me());
+    this.editor.setTrackChanges(d.files[this.current]);
+    this.trackBtn?.classList.toggle('active', d.tracking);
+    this.updateEditorStatus();
+  }
+  setTracking(on: boolean) {
+    this.editor.setTracking(on, this.me());
+    const d = this.trackData();
+    d.tracking = on;
+    this.setFile(CHANGES_PATH, JSON.stringify(d, null, 1), 'ui');
+    this.trackBtn?.classList.toggle('active', on);
+    this.updateEditorStatus();
+    toast(on ? 'Track changes is on: your edits are kept as suggestions to accept or reject' : 'Track changes is off', 'info');
+  }
+  /** Accept or reject changes in any file (opens it first, so the edit goes through the editor). */
+  resolveChanges(path: string, ids: string[], how: 'accept' | 'reject') {
+    if (this.current !== path) this.openFile(path);
+    if (this.current !== path) return;
+    if (how === 'accept') this.editor.acceptChanges(ids); else this.editor.rejectChanges(ids);
+  }
+  private imageUrls = new Map<string, { data: FileContent; url: string }>();
+  private fileUrl(path: string): string | null {
+    const p = path.replace(/^\.\//, '');
+    const data = this.files.get(p);
+    if (!data || typeof data === 'string') return null;
+    const hit = this.imageUrls.get(p);
+    if (hit?.data === data) return hit.url;
+    if (hit) URL.revokeObjectURL(hit.url);
+    const type = /\.svg$/i.test(p) ? 'image/svg+xml' : /\.jpe?g$/i.test(p) ? 'image/jpeg' : /\.gif$/i.test(p) ? 'image/gif' : /\.webp$/i.test(p) ? 'image/webp' : 'image/png';
+    const url = URL.createObjectURL(new Blob([data as BlobPart], { type }));
+    this.imageUrls.set(p, { data, url });
+    return url;
+  }
+  setVisual(on: boolean) {
+    settings.set({ visualMode: on });
+    this.editor.setVisual(on);
+    this.visualBtn?.classList.toggle('active', on);
+    if (on && this.current && !/\.(tex|ltx)$/.test(this.current)) toast('Visual mode applies to LaTeX (.tex) files', 'info');
+  }
+
   // ================= workspace UI =================
   buildWorkspace() {
     const app = $('#app');
@@ -562,6 +631,9 @@ export class App {
         h('span', { class: 'vsep' }),
         fmt('💬', 'Comment on this line', () => this.commentOnLine()),
         fmt('🔍', 'Find & replace (Ctrl+F)', () => this.editor.search()),
+        h('span', { class: 'vsep' }),
+        this.visualBtn = h('button', { class: `icon-btn ${settings.get().visualMode ? 'active' : ''}`, title: 'Visual mode: show headings, formatting, lists, maths and images as they will look (LaTeX)', onclick: () => this.setVisual(!settings.get().visualMode) }, '👁 Visual'),
+        this.trackBtn = h('button', { class: 'icon-btn', title: 'Track changes: keep edits as suggestions to accept or reject', onclick: () => this.setTracking(!this.trackData().tracking) }, '✎ Track'),
         h('span', { class: 'grow' }),
         h('button', { class: 'icon-btn', title: 'Go to PDF location (SyncTeX) — Ctrl+Alt+→', onclick: () => this.syncToPdf() }, '→ PDF'),
       ),
@@ -603,6 +675,9 @@ export class App {
     this.editor.onChange = (path, content) => { this.setFile(path, content, 'editor'); this.updateEditorStatus(); };
     this.editor.onCursor = () => { this.updateEditorStatus(); this.highlightOutline(); };
     this.editor.onNotice = (msg) => toast(msg, 'info');
+    this.editor.fileUrl = (p) => this.fileUrl(p);
+    this.editor.setVisual(settings.get().visualMode);
+    this.editor.onTrackChange = (path, list) => { this.saveTrackSoon(path, list); };
     this.pdf = new PdfView(this.pdfEl);
     this.pdfEl.classList.add('pdf-scroll');
     this.pdf.onInverseSearch = (p, x, y) => this.inverseSearch(p, x, y);
@@ -611,6 +686,12 @@ export class App {
     this.renderTopbarInfo();
   }
 
+  private visualBtn?: HTMLElement;
+  private trackBtn?: HTMLElement;
+  private pendingTrack = new Map<string, Change[]>();
+  private saveTrackSoon = (path: string, list: Change[]) => { this.pendingTrack.set(path, list); this.flushTrack(); this.updateEditorStatus(); if (this.drawer === 'comments') this.refreshDrawerSoon(); };
+  private flushTrack = debounce(() => { for (const [p, l] of this.pendingTrack) this.saveTrack(p, l); this.pendingTrack.clear(); }, 500);
+  private refreshDrawerSoon = debounce(() => this.hooks.drawer?.(this.drawer), 300);
   private topInfo!: HTMLElement;
   private presenceEl!: HTMLElement;
   private bridgeDot!: HTMLElement;
