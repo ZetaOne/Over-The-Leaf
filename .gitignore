@@ -1,6 +1,7 @@
 node_modules/
 dist/
 public/core/busytex/
+public/texlive-index.txt
 bridge/node_modules/
 *.log
 .env

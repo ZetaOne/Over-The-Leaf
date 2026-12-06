@@ -296,6 +296,8 @@ export interface Settings {
   agentBridgeUrl: string;
   agentBridgeToken: string;
   texPackages: 'auto' | 'basic' | 'recommended' | 'extra';
+  /** On-demand TeX Live endpoint: files missing from the bundles are fetched from <url>/<format>/<name>. */
+  texliveEndpoint: string;
   draftMode: boolean;
   stopOnFirstError: boolean;
 }
@@ -325,6 +327,7 @@ const DEFAULTS: Settings = {
   agentBridgeUrl: 'ws://127.0.0.1:7878',
   agentBridgeToken: '',
   texPackages: 'auto',
+  texliveEndpoint: import.meta.env.VITE_TEXLIVE_ENDPOINT || (import.meta.env.DEV ? '/texlive' : ''),
   draftMode: false,
   stopOnFirstError: false,
 };

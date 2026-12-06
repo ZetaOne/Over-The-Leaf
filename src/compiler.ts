@@ -3,6 +3,7 @@
 import { BusyTexRunner, type CompileResult, type FileInput } from 'texlyre-busytex';
 import type { Engine, FileContent } from './store';
 import { settings } from './store';
+import { substituteFonts, type FontSubstitution } from './fontsubst';
 
 const BASE = `${import.meta.env.BASE_URL}core/busytex`.replace(/\/\//g, '/');
 const PKG = (n: string) => `${BASE}/texlive-${n}.js`;
@@ -175,6 +176,13 @@ async function doCompile(req: CompileRequest, onStatus: Status): Promise<Compile
     }
     files.push({ path, content: c });
   }
+  // XeLaTeX/LuaLaTeX: system fonts (Arial, Calibri…) don't exist here; use metric-compatible free fonts.
+  let fontSubs: FontSubstitution[] = [];
+  if (req.engine === 'xelatex' || req.engine === 'lualatex') {
+    const { changed, subs } = substituteFonts(Object.fromEntries(files.map((f) => [f.path, f.content as string | Uint8Array])));
+    for (const f of files) if (f.path in changed) f.content = changed[f.path];
+    fontSubs = subs;
+  }
   const extra = Object.entries(req.extraFiles || {}).filter(([p]) => !(p in req.files)).map(([path, content]) => ({ path, content }));
   const inputs = [...files, ...extra];
   const inputPaths = new Set(inputs.map((f) => f.path));
@@ -187,9 +195,11 @@ async function doCompile(req: CompileRequest, onStatus: Status): Promise<Compile
   /** One busytex run: `full` = the complete pipeline (TeX, BibTeX, makeindex, reruns); otherwise a single TeX pass. */
   const run = async (aux: Record<string, Uint8Array>, full: boolean) => {
     const withAux = [...inputs, ...Object.entries(aux).filter(([p]) => !inputPaths.has(p)).map(([path, content]) => ({ path, content }))];
+    const ep = settings.get().texliveEndpoint.trim();
+    const endpoint = ep ? new URL(ep, location.href).href.replace(/\/$/, '') : undefined;
     const go = (level: Level | null) => full
-      ? runner!.compile(withAux, req.mainFile, bib.bibtex, bib.biber, bib.makeindex, true, 'silent', driver as never, level ? [PKG(level)] : null)
-      : runner!.compile(withAux, req.mainFile, false, false, false, false, 'silent', driver as never, level ? [PKG(level)] : null);
+      ? runner!.compile(withAux, req.mainFile, bib.bibtex, bib.biber, bib.makeindex, true, 'silent', driver as never, level ? [PKG(level)] : null, endpoint)
+      : runner!.compile(withAux, req.mainFile, false, false, false, false, 'silent', driver as never, level ? [PKG(level)] : null, endpoint);
     const auto = settings.get().texPackages === 'auto';
     let level: Level = auto ? autoLevel() : (settings.get().texPackages as Level);
     let r = await go(auto ? level : null);
@@ -261,6 +271,11 @@ async function doCompile(req: CompileRequest, onStatus: Status): Promise<Compile
   const mainLog = texLogs.length ? texLogs[texLogs.length - 1].log : res.log;
   const fullLog = mainLog || res.log || '';
   const diagnostics = parseLog(fullLog, req.mainFile);
+  const seenSub = new Set<string>();
+  for (const s of fontSubs) if (!seenSub.has(s.from)) {
+    seenSub.add(s.from);
+    diagnostics.push({ severity: 'info', file: s.file, message: `Font “${s.from}” is not available in the browser; using ${s.to} instead.`, context: s.to.endsWith('(uploaded)') ? undefined : 'Upload the real .ttf/.otf files to the project to use the original font.' });
+  }
   const success = !!res.pdf && res.pdf.byteLength > 0;
   if (!success && !diagnostics.some((d) => d.severity === 'error')) {
     const tail = (res.log || '').split('\n').filter(Boolean).slice(-6).join('\n');

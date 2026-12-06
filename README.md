@@ -45,6 +45,28 @@ Settings → Compiler.
 
 `npm run build` produces a static site in `dist/` that any static host can serve.
 
+### Missing TeX files and fonts
+
+The three bundles hold most of TeX Live, not all of it. When TeX asks for a file that isn't in
+them (a font's metrics, a rare package, a class's logo), the engine can fetch that one file
+on demand: it asks `GET <endpoint>/<kpathsea format>/<file name>`, the endpoint looks the file
+up in `texlive-index.txt` (built by `npm run texlive-index` from TeX Live's package database),
+downloads that package from CTAN and returns the file. The browser caches every answer.
+
+- **`npm run dev`** serves the endpoint at `/texlive` (packages cached in `node_modules/.cache/texlive/`).
+- **Static deployments** need a small proxy, because CTAN mirrors don't send CORS headers.
+  `worker/texlive-proxy.js` is a Cloudflare Worker (free tier is enough); deployment steps are at
+  the top of the file. Point the app at it with Settings → Compiler → *Fetch missing TeX files
+  from*, or build with `VITE_TEXLIVE_ENDPOINT=<worker URL>` (the Pages workflow reads the
+  `TEXLIVE_ENDPOINT` repository variable). Leave it empty to turn fetching off.
+
+XeLaTeX and LuaLaTeX have no system fonts in the browser. `\setmainfont{Arial}`, `{Times New
+Roman}`, `{Calibri}`, `{Cambria}`, `{Courier New}`, `{Georgia}`, `{Verdana}` and a few others are
+replaced, on a copy of the sources, by free fonts with the same metrics (Arimo, Tinos, Carlito,
+Caladea, TeX Gyre Cursor, Gelasio, DejaVu Sans), and the compiler tells you which. To use the
+real font, upload its `.ttf`/`.otf` files to the project (e.g. `fonts/MyFont-Regular.ttf`,
+`fonts/MyFont-Bold.ttf`); `\setmainfont{My Font}` then finds them by name.
+
 ### GitHub Pages
 
 `.github/workflows/pages.yml` deploys on every push to `main`. In the repo, set
@@ -52,7 +74,7 @@ Settings → Compiler.
 bundles during the build (they are never committed) and `scripts/prepare-pages.mjs`
 splits files over 100 MB (GitHub Pages' per-file limit) into parts; `public/sw.js`, a
 service worker, joins them back in the browser. Optional repository variables:
-`GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_PROXY`, `SIGNALING_URL`.
+`GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_PROXY`, `SIGNALING_URL`, `TEXLIVE_ENDPOINT`.
 Test locally with `BASE_PATH=/Over-The-Leaf/ npm run build:pages && BASE_PATH=/Over-The-Leaf/ npx vite preview`.
 
 ### Template thumbnails

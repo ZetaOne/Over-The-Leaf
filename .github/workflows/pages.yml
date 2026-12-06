@@ -24,6 +24,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Index of TeX Live files (for the on-demand TeX Live endpoint)
+        run: npm run texlive-index
       - name: Build (site lives under /<repo>/)
         run: npm run build
         env:
@@ -31,6 +33,7 @@ jobs:
           VITE_GITHUB_CLIENT_ID: ${{ vars.GITHUB_OAUTH_CLIENT_ID }}
           VITE_GITHUB_OAUTH_PROXY: ${{ vars.GITHUB_OAUTH_PROXY }}
           VITE_SIGNALING: ${{ vars.SIGNALING_URL }}
+          VITE_TEXLIVE_ENDPOINT: ${{ vars.TEXLIVE_ENDPOINT }}
       - name: Add TeX Live WASM assets, split files over 100 MB
         run: node scripts/prepare-pages.mjs
       - uses: actions/configure-pages@v5
