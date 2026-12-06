@@ -1,86 +1,398 @@
-<p align="center"><img src="public/logo.svg" width="120" alt="Over-The-Leaf logo: a cocktail glass of green juice with a leaf-shaped lime wedge and a straw"></p>
+<p align="center"><img src="public/logo.svg" width="110" alt="Over-The-Leaf logo: a cocktail glass of green juice with a leaf-shaped lime wedge and a straw"></p>
 
-# Over-The-Leaf
+<h1 align="center">Over-The-Leaf</h1>
 
-A **local-first, open-source LaTeX editor** in the spirit of Overleaf. TeX Live 2026
-runs **inside your browser as WebAssembly**, so your documents and the compilation stay
-on your computer. Nothing is uploaded unless you push to GitHub or start a
-peer-to-peer live session.
+<p align="center">
+  <b>A local-first, open-source LaTeX and Typst editor that compiles in your browser.</b><br>
+  TeX Live 2026 and Typst run as WebAssembly on your own computer, so your documents never leave it<br>
+  unless you push to GitHub or start a live session.
+</p>
 
-## Features
+<p align="center">
+  <a href="https://zetaone.github.io/Over-The-Leaf/"><b>▶ Open the app</b></a> ·
+  <a href="#using-it">Using it</a> ·
+  <a href="#adding-your-own-templates">Your own templates</a> ·
+  <a href="#install-and-run-it-yourself">Install</a> ·
+  <a href="#deploying">Deploy</a> ·
+  <a href="#troubleshooting">Troubleshooting</a>
+</p>
 
-| | |
+<p align="center"><img src="docs/media/workspace.png" alt="The Over-The-Leaf workspace: file tree and outline on the left, LaTeX source in the middle, the compiled PDF of an eLife-style paper on the right" width="900"></p>
+
+## Why
+
+- **Private by default.** No account and no server: projects live in your browser's storage and the TeX engine runs on your own computer.
+- **Works offline** after the first visit: TeX Live and Typst are cached by the browser.
+- **Fast enough to live in.** Recompiles are incremental (often under a second for LaTeX), and Typst updates the preview as you type.
+- **Batteries included.** 66 built-in templates (journals, conferences, theses, slides, posters, CVs), 834 Typst Universe templates, a gallery of GitHub template repos, and your own template library.
+- **Plays well with others.** GitHub push/pull, sync with a folder on disk, peer-to-peer live collaboration, version history, review comments, and an MCP bridge for AI agents.
+
+## Contents
+
+- [Using it](#using-it)
+  - [Start a project](#start-a-project) · [Browse templates](#browse-templates) · [Errors and SyncTeX](#errors-logs-and-synctex) · [Typst](#typst) · [Organise projects](#organise-projects) · [Themes](#themes)
+  - [GitHub, folders, history, collaboration](#github-folders-history-and-collaboration) · [Keyboard shortcuts](#keyboard-shortcuts) · [Where your data lives](#where-your-data-lives)
+- [Adding your own templates](#adding-your-own-templates)
+- [Install and run it yourself](#install-and-run-it-yourself)
+- [Deploying](#deploying)
+- [Missing TeX files and fonts](#missing-tex-files-and-fonts)
+- [Driving it with an agent](#driving-it-with-an-agent-claude-code-etc)
+- [Troubleshooting](#troubleshooting)
+- [Features in detail](#features-in-detail) · [Architecture](#architecture) · [Limitations](#limitations-and-roadmap) · [License](#license)
+
+---
+
+## Using it
+
+Open **https://zetaone.github.io/Over-The-Leaf/** (or your own copy, see [Install](#install-and-run-it-yourself)).
+It runs in any modern desktop browser (tested in Chrome); folder sync needs Chrome or Edge.
+
+The first compile downloads the basic TeX Live bundle (~95 MB) once. If a document needs more,
+Over-The-Leaf switches by itself to the *recommended* (~205 MB) or *extra* (~350 MB) bundle.
+After that, compiles work offline.
+
+### Start a project
+
+Click a template on the dashboard (or **Blank document**). The project opens and compiles.
+Edit the source and press **Ctrl+S** (⌘S on macOS) or **Recompile**. Later compiles reuse the
+previous run's `.aux`/`.toc`/`.bbl`, so a small edit usually takes one TeX pass.
+
+<p align="center"><img src="docs/media/quickstart.gif" alt="Clicking the Article template, the project opens and compiles; the title is edited and the PDF updates after Ctrl+S" width="800"></p>
+
+The dashboard also has **From GitHub** (import a repository or URL) and **Upload .zip** (open an
+existing project, e.g. one downloaded from Overleaf).
+
+### Browse templates
+
+**From a template** opens the template browser:
+
+| Tab | What's there |
 |---|---|
-| **Compile in the browser** | pdfLaTeX, XeLaTeX, LuaLaTeX, plus BibTeX, Biber (BibLaTeX) and makeindex, using [texlyre-busytex](https://github.com/TeXlyre/texlyre-busytex) (TeX Live 2026 → WASM) in a Web Worker. Works offline after the first download. Recompiles are incremental, like latexmk: `.aux`/`.toc`/`.bbl` are kept between compiles, so an edit usually needs one TeX pass (0.5–2 s instead of 2.5–7 s); extra passes, BibTeX and makeindex run only when references, citations, `.bib` files or index entries change. *Compile ▾ → Clean build* starts fresh. |
-| **Typst** | The official [Typst](https://github.com/typst/typst) compiler in WebAssembly ([typst.ts](https://github.com/Myriad-Dreamin/typst.ts)), loaded only when a Typst project is opened. Live preview as you type (typically 5–30 ms per compile), Typst highlighting, autocomplete, linting and folding ([codemirror-lang-typst](https://github.com/kxxt/codemirror-lang-typst)), code formatting with [typstyle](https://github.com/Enter-tainer/typstyle) (Shift+Alt+F), click-to-jump between PDF and source, and `@preview` packages fetched from Typst Universe on demand. Fonts are self-hosted in `public/typst-fonts/` so it works offline. |
-| **Typst Universe** | Browse the community's Typst templates (834 that work with the bundled compiler: papers, theses, slides, CVs, books…) with thumbnails; the index and the chosen template are downloaded only when you open the tab. |
-| **My library** | Point Settings → GitHub → *Template library repository* at a repo of your own (private works with your GitHub sign-in) containing a `library.json` catalogue, and its templates appear as a “My library” tab in New project. Only the chosen template's files are downloaded; TeX Live packages missing from the WebAssembly bundle can ride along as `texmf/<pkg>.tar.gz`: they go to a package cache in the browser shared by all projects and are added at compile time, so they never clutter the file tree, the GitHub push or the zip (normal TeX installs already have them). The project lists them under *Compile ▾ → Extra TeX packages*. |
-| **LaTeX → Typst** | *Convert this project to Typst…* (compile menu) adds a `.typ` next to every `.tex` (sections, emphasis, lists, maths via [tex2typst](https://github.com/qwinsi/tex2typst), figures, tables, code, citations, cross-references, bibliography); commands without a Typst equivalent are listed at the top. All built-in LaTeX templates convert and compile. Pasting LaTeX maths into a `.typ` file converts it automatically. |
-| **Editor** | CodeMirror 6 with LaTeX/BibTeX highlighting; autocomplete for commands, environments, `\ref`, `\cite` (from your .bib), `\input` and `\includegraphics`; folding of environments and sections; find & replace; spell check; Vim/Emacs keybindings; formatting toolbar; symbol palette; figure/table/reference inserters. |
-| **PDF preview** | pdf.js with zoom, fit width/page, selectable text and dark mode. |
-| **SyncTeX** | Double-click the PDF to jump to the source line; **→ PDF** (Ctrl+Alt+→) goes from source to PDF. |
-| **Errors** | Parsed log with errors, warnings and bad boxes, each linked to file and line; inline markers in the editor; raw log. |
-| **Projects** | Multi-file projects, folders, drag & drop and upload, zip import/export, rename/move, main-document selection, duplicate, archive. |
-| **Templates** | 66 built-in templates, including 25 **Created by LLM** templates modelled on the venues and books of a computational-neuroscience reading library (PLOS, eLife, Cell Press, J Neurosci, PNAS, Nature, PRL, Frontiers, SIAM, IOP, bioRxiv/arXiv preprints, reviews, textbooks, response-to-reviewers, grant proposals; unofficial look-alikes using standard packages) and 5 **Typst** templates. The original 36 (with page-1 thumbnails), all tested to compile: IEEE (conference and journal), ACM, Springer LNCS, Elsevier, APS REVTeX, MNRAS, AMS, theses, KOMA-Script, memoir book, Beamer (incl. Metropolis), posters (tikzposter, beamerposter), CVs, letters, exams, homework, lecture notes, Tufte, lab reports, algorithms, chemistry, circuits, TikZ/pgfplots. Also a **gallery of open-licensed GitHub template repos** (loaded only when opened, `public/template-gallery.json`) and **import from any GitHub URL**. |
-| **History** | Automatic and labelled versions, side-by-side line diffs, restore a single file or the whole project. |
-| **Review** | Line comments with replies, resolve and re-open. Stored in `.overtheleaf/comments.json`, so they travel with GitHub, folder sync and live sessions. |
-| **Live collaboration** | Real-time co-editing with Yjs over WebRTC (peer-to-peer, encrypted with the room password), with remote cursors, presence and chat. |
-| **GitHub** | Sign in with GitHub (OAuth device flow) or a personal access token. Import repos, create repos, push the project as one commit, pull, and see recent commits. Public repos import without signing in. |
-| **Folder sync** | Link a project to a real folder (File System Access API, Chromium-based browsers). Edits made on disk by your own editor, git or an AI agent appear in the app within about 2 s. |
-| **Agent-drivable** | MCP server (`bridge/`) for Claude Code, Claude Desktop or any MCP client, plus an in-page `window.overTheLeaf` API. |
-| **Themes** | 10 themes: Leaf light/dark, Solarized light/dark, Dracula, Nord, Monokai, GitHub Light, Sepia, High Contrast. Each theme is a small set of CSS variables in `src/themes.ts`. |
+| **Templates** | 66 built-in templates, filterable by category and searchable: IEEE, ACM, Springer LNCS, Elsevier, REVTeX, MNRAS, AMS, theses, Beamer, posters, CVs, letters, exams, lecture notes, plus 25 *Created by LLM* look-alikes of journals such as PLOS, eLife, Cell Press, PNAS and Nature. |
+| **Saved** | Templates you saved from your own projects ([see below](#1-save-any-project-as-a-template-no-setup)). |
+| **My library** | Your personal template repository, if you set one up ([see below](#3-your-own-template-library-on-github)). |
+| **Typst Universe** | The 834 community Typst templates that work with the bundled compiler, with thumbnails. |
+| **GitHub gallery** | Open-licensed LaTeX template repositories (résumés, theses, papers…). |
+| **From GitHub URL** | Any public repository, or a private one once you sign in. |
 
-## Quick start
+Type a project name first, then click a card to create the project.
 
-```bash
-npm install
-npm run setup     # downloads the TeX Live WASM bundles (~690 MB) + template class files, installs the bridge
-npm run dev       # http://localhost:5173
+<p align="center"><img src="docs/media/templates.gif" alt="The template browser: filtering by category, searching, the Typst Universe and GitHub gallery tabs, then creating an IEEE paper" width="800"></p>
+
+### Errors, logs and SyncTeX
+
+When a compile fails, the **Logs** panel opens with the parsed errors and warnings. Click one to
+jump to the file and line; the line is also marked in the editor. *Raw log* shows TeX's full output.
+
+**SyncTeX** links the PDF and the source:
+- **Double-click** the PDF to jump to the source line.
+- **→ PDF** (Ctrl+Alt+→) jumps from the cursor to the PDF and highlights the spot.
+
+<p align="center"><img src="docs/media/errors.gif" alt="A typo (\textbff) causes an Undefined control sequence error; clicking it jumps to line 21; fixing it recompiles in 0.7 s; double-clicking the PDF jumps to the source and → PDF highlights the Conclusion heading" width="800"></p>
+
+### Typst
+
+Typst projects (built-in *Typst* templates, Typst Universe, or any `.typ` file) compile in
+milliseconds and the preview updates **as you type**. You also get Typst highlighting,
+autocomplete, formatting (Shift+Alt+F), and `@preview` packages fetched on demand.
+**Compile ▾ → Convert this project to Typst…** translates a LaTeX project.
+
+<p align="center"><img src="docs/media/typst.gif" alt="Typing a heading, inline maths and a table into a Typst document; the PDF preview updates after each keystroke, in about 30 ms" width="800"></p>
+
+### Organise projects
+
+The **Projects** section of the dashboard has four tabs:
+- **Recent:** what you edited last.
+- **All projects:** grouped by your own groups, engine, source or date, and sortable.
+- **Saved templates:** templates you saved from your projects.
+- **Storage:** how much space each project takes, with a *Keep my data* button that asks the browser to store your projects persistently.
+
+**☑ Select** lets you tick several projects (Shift-click for a range) to group, archive, download
+as `.zip` or delete them together. Each card's **⋯** menu has rename, duplicate, move to group,
+save as template, download and archive.
+
+<p align="center"><img src="docs/media/projects.gif" alt="All projects grouped into Grants, Papers 2026 and Ungrouped; two lectures are selected and moved into a new Teaching group; the Storage tab lists sizes" width="800"></p>
+
+### Themes
+
+Ten themes are in the 🎨 menu: Leaf light/dark, Solarized light/dark, Dracula, Nord, Monokai,
+GitHub Light, Sepia and High Contrast. **◐** in the PDF toolbar gives a dark PDF.
+
+<p align="center"><img src="docs/media/themes.gif" alt="Switching between Leaf dark, Dracula, Nord, Solarized Light and Sepia themes" width="800"></p>
+
+### GitHub, folders, history and collaboration
+
+| Button | What it does |
+|---|---|
+| **GitHub** | Sign in (or paste a token), create a repository from the project, **push** it as one commit, **pull** changes, see recent commits. See [GitHub sign-in](#github-sign-in). |
+| **📁 Folder** | Link the project to a folder on your computer (Chrome/Edge). Edits made on disk by your own editor, git or an AI agent appear within about 2 s, and edits in the app are written back. |
+| **🕘 History** | Automatic and labelled versions, side-by-side diffs, restore a file or the whole project. |
+| **💬 Review** | Line comments with replies; resolve and re-open. They travel with the project (`.overtheleaf/comments.json`). |
+| **👥 Share** | Real-time co-editing with remote cursors and chat, peer-to-peer over WebRTC and encrypted with the room password. See [Live collaboration](#live-collaboration). |
+| **⤓** | Download the project as `.zip`, the PDF, or save the project as a template. |
+
+### Keyboard shortcuts
+
+| Keys (⌘ on macOS) | Action |
+|---|---|
+| Ctrl+S / Ctrl+Enter | Compile |
+| Ctrl+K (dashboard) | Search projects, templates and actions |
+| Ctrl+B / Ctrl+I | Bold / italic (LaTeX or Typst syntax) |
+| Ctrl+/ | Comment or uncomment lines |
+| Ctrl+F | Find and replace |
+| Ctrl+Alt+→ | Jump from the source to the PDF (SyncTeX) |
+| Double-click the PDF | Jump from the PDF to the source |
+| Ctrl+Shift+H / Ctrl+Shift+C | History / review comments |
+| Shift+Alt+F | Format Typst code |
+
+Vim and Emacs keybindings are in Settings → Editor.
+
+### Where your data lives
+
+Everything is stored in **this browser** (IndexedDB): projects, history, comments, saved templates
+and settings. Nothing is uploaded unless you push to GitHub or start a live session. To move to
+another computer, push to GitHub or download a `.zip`.
+
+- **Back up:** Settings → Reset → *Download a backup of all projects (.zip)*, or select projects and click *.zip*.
+- **Start from scratch:** Settings → **Reset** erases all of it after a backup offer and a typed confirmation. Two boxes, ticked by default, keep your GitHub sign-in and keys and the downloaded TeX Live engine.
+
+---
+
+## Adding your own templates
+
+There are five ways, from no setup at all to contributing a built-in template.
+
+### 1. Save any project as a template (no setup)
+
+Make a project look the way you like (class, preamble, macros, logo, bibliography style), then
+choose **⋯ → Save as template…** on its dashboard card, or **⤓ → Save as template…** in the editor.
+It appears under **Saved templates** on the dashboard and in the **Saved** tab of *New project*.
+Saved templates keep the engine, main file and every file, and live in this browser.
+
+<p align="center"><img src="docs/media/own-template.gif" alt="Saving the Lab report project as the template My lab report, then creating Lab report — week 4 from it via New project → Saved" width="800"></p>
+
+### 2. Import from GitHub or a .zip
+
+- **From GitHub** on the dashboard (or the *From GitHub URL* tab) accepts `owner/repo`, a full URL,
+  or a `…/tree/<branch>` URL for a specific branch. Public repositories need no sign-in.
+- **Upload .zip** opens any zipped LaTeX project, such as one downloaded from Overleaf or a
+  publisher's author kit. The main file is detected automatically; change it with the file's ⋯ menu.
+
+### 3. Your own template library on GitHub
+
+For a collection you want on every computer, keep the templates in a GitHub repository (private
+is fine) and point Over-The-Leaf at it. They appear in a **My library** tab in *New project*.
+Only the chosen template's files are downloaded.
+
+**Repository layout:**
+
+```
+library.json                ← the catalogue (required)
+templates/<id>/...          ← each template's files
+previews/<id>.png           ← optional thumbnail (page 1)
+texmf/<pkg>.tar.gz          ← optional: TeX Live packages the browser bundles lack
 ```
 
-On first compile the browser fetches the basic TeX Live bundle (~95 MB). If a document
-needs more, it switches automatically to the *recommended* (~205 MB) or *extra*
-(~350 MB) bundle. Bundles are cached by the browser. You can choose a bundle in
-Settings → Compiler.
+**`library.json`:**
 
-`npm run build` produces a static site in `dist/` that any static host can serve.
+```json
+{
+  "templates": [
+    {
+      "id": "my-thesis",
+      "title": "University thesis",
+      "category": "Theses",
+      "engine": "pdflatex",
+      "main": "thesis.tex",
+      "license": "MIT",
+      "source": "https://github.com/me/thesis-template",
+      "files": ["thesis.tex", "uni-thesis.cls", "references.bib", "figures/logo.pdf"],
+      "preview": "previews/my-thesis.png",
+      "vendored": ["epsf"]
+    }
+  ]
+}
+```
 
-### Missing TeX files and fonts
+| Field | Meaning |
+|---|---|
+| `id` | Folder name under `templates/`. |
+| `title`, `category` | Shown on the card; categories become filter buttons. |
+| `engine` | `pdflatex`, `xelatex`, `lualatex` or `typst`. |
+| `main` | The main document, relative to `templates/<id>/`. |
+| `files` | Every file to copy into the new project (paths relative to `templates/<id>/`). |
+| `license`, `source` | Shown on the card. |
+| `preview` | Optional PNG thumbnail. |
+| `vendored` | Optional TeX Live packages, stored once as `texmf/<pkg>.tar.gz` (a gzipped tar of the package's files). They go to a package cache in the browser shared by all projects and are added at compile time, so they never clutter the project, the zip or your GitHub push. |
+| `compiles` | Optional; `false` marks a template that doesn't compile in the browser. It's hidden unless you choose to show templates that need work. |
 
-The three bundles hold most of TeX Live, not all of it. When TeX asks for a file that isn't in
-them (a font's metrics, a rare package, a class's logo), the engine can fetch that one file
-on demand: it asks `GET <endpoint>/<kpathsea format>/<file name>`, the endpoint looks the file
-up in `texlive-index.txt` (built by `npm run texlive-index` from TeX Live's package database),
-downloads that package from CTAN and returns the file. The browser caches every answer.
+**Connect it:** Settings → GitHub → *Template library repository* → `owner/repo`. For a private
+repository, sign in to GitHub first (or use a token with read access to it).
 
-- **`npm run dev`** serves the endpoint at `/texlive` (packages cached in `node_modules/.cache/texlive/`).
-- **Static deployments** need a small proxy, because CTAN mirrors don't send CORS headers.
-  `worker/texlive-proxy.js` is a Cloudflare Worker (free tier is enough); deployment steps are at
-  the top of the file. Point the app at it with Settings → Compiler → *Fetch missing TeX files
-  from*, or build with `VITE_TEXLIVE_ENDPOINT=<worker URL>` (the Pages workflow reads the
-  `TEXLIVE_ENDPOINT` repository variable). Leave it empty to turn fetching off.
+<p align="center"><img src="docs/media/settings-github.png" alt="Settings → GitHub with the Template library repository field" width="560"></p>
 
-XeLaTeX and LuaLaTeX have no system fonts in the browser. `\setmainfont{Arial}`, `{Times New
-Roman}`, `{Calibri}`, `{Cambria}`, `{Courier New}`, `{Georgia}`, `{Verdana}` and a few others are
-replaced, on a copy of the sources, by free fonts with the same metrics (Arimo, Tinos, Carlito,
-Caladea, TeX Gyre Cursor, Gelasio, DejaVu Sans), and the compiler tells you which. To use the
-real font, upload its `.ttf`/`.otf` files to the project (e.g. `fonts/MyFont-Regular.ttf`,
-`fonts/MyFont-Bold.ttf`); `\setmainfont{My Font}` then finds them by name.
+> **Tip:** the companion kit `latex-paper-templates` (`tools/import-kits.py`, `tools/compile-test.mjs`,
+> `tools/build-library.py`) builds such a repository: it imports publisher kits and CTAN sample
+> papers, tests that each compiles in Over-The-Leaf's engine, renders previews, and writes `library.json`.
+
+### 4. Add a built-in template (contributors)
+
+Built-in templates are plain TypeScript objects:
+
+- **LaTeX:** `src/templates.ts`
+- **Typst:** `src/templates-typst.ts`
+- ***Created by LLM* look-alikes:** `src/templates-llm.ts`
+
+```ts
+// src/templates.ts, inside TEMPLATES
+'My society journal': {
+  category: 'Journals & conferences',
+  description: 'Two-column layout of the Society Journal.',
+  engine: 'pdflatex',           // optional, default pdflatex
+  main: 'main.tex',             // optional, default main.tex
+  assets: ['mysociety'],        // optional: class files from public/template-assets/mysociety/
+  files: {
+    'main.tex': r`\documentclass{mysociety} ...`,
+    'references.bib': BIB,
+  },
+},
+```
+
+- **Class files** that the browser's TeX Live lacks: add the CTAN package name to `PACKAGES` in
+  `scripts/fetch-template-assets.mjs` and run `npm run template-assets`. The files land in
+  `public/template-assets/<pkg>/` and are copied into new projects.
+- **Thumbnail:** with `npm run dev` running, `npm run previews` compiles every built-in template
+  and writes `public/template-previews/<slug>.png`.
+- Check that it compiles: open it in the app with Settings → Compiler → bundle *basic*, which is
+  what most users start with.
+
+### 5. Add a repository to the GitHub gallery
+
+Append an entry to `public/template-gallery.json`:
+
+```json
+{ "repo": "owner/name", "title": "Shown title", "category": "Theses", "license": "MIT",
+  "engine": "xelatex", "main": "path/to/main.tex", "note": "optional remark" }
+```
+
+Only open-licensed repositories, please: users copy them into their own projects.
+
+---
+
+## Install and run it yourself
+
+**You need:** Node.js 22 or newer, npm, `xz` (preinstalled on most Linux and macOS systems), and
+about 1.5 GB of disk space for the TeX Live WebAssembly bundles.
+
+```bash
+git clone https://github.com/ZetaOne/Over-The-Leaf.git
+cd Over-The-Leaf
+npm install
+npm run setup     # TeX Live WASM bundles (~690 MB), template class files, Typst fonts,
+                  # the TeX Live file index, and the agent bridge
+npm run dev       # → http://localhost:5173
+```
+
+| Script | What it does |
+|---|---|
+| `npm run dev` | Development server with hot reload, the on-demand TeX Live endpoint (`/texlive`) and the GitHub OAuth proxy (`/github-oauth`). |
+| `npm run build` | Static site in `dist/`. |
+| `npm run build:pages` | `build`, plus TeX Live assets split for GitHub Pages' 100 MB file limit. |
+| `npm run setup` | All the downloads below. |
+| `npm run assets` | TeX Live 2026 WebAssembly bundles → `public/core/` (not committed). |
+| `npm run template-assets` | Publisher classes from CTAN → `public/template-assets/`. |
+| `npm run typst-fonts` | Fonts for offline Typst → `public/typst-fonts/`. |
+| `npm run texlive-index` | Index of which TeX Live package has which file → `public/texlive-index.txt`. |
+| `npm run previews` | Template thumbnails (needs `npm run dev` running). |
+| `npm run signaling` | WebRTC signaling server for live collaboration (`ws://localhost:4444`). |
+| `npm run bridge` | MCP bridge for AI agents. |
+| `npm run typecheck` | TypeScript check. |
+
+## Deploying
+
+`npm run build` produces a static site that any static host can serve. Some features need a
+small helper service, because the browser can't call those servers directly (no CORS):
+
+| Feature | Without a helper | Helper (free Cloudflare Worker tier is enough) |
+|---|---|---|
+| Fetching TeX files missing from the bundles | Off | `worker/texlive-proxy.js` → set `TEXLIVE_ENDPOINT` |
+| *Sign in with GitHub* button | Personal access tokens still work | `worker/github-oauth-proxy.js` → set `GITHUB_OAUTH_PROXY` |
+| Live collaboration across machines | Same machine only | Any `y-webrtc` signaling server → set `SIGNALING_URL` |
+
+Deployment steps for each worker are at the top of its file.
 
 ### GitHub Pages
 
-`.github/workflows/pages.yml` deploys on every push to `main`. In the repo, set
-**Settings → Pages → Source: GitHub Actions**. The workflow downloads the TeX Live WASM
-bundles during the build (they are never committed) and `scripts/prepare-pages.mjs`
-splits files over 100 MB (GitHub Pages' per-file limit) into parts; `public/sw.js`, a
-service worker, joins them back in the browser. Optional repository variables:
+`.github/workflows/pages.yml` deploys on every push to `main`:
+1. In the repository, set **Settings → Pages → Source: GitHub Actions**.
+2. The workflow downloads the TeX Live bundles during the build (they are never committed).
+3. `scripts/prepare-pages.mjs` splits files over 100 MB into parts, and the service worker
+   `public/sw.js` joins them back in the browser.
+
+Optional repository variables (Settings → Secrets and variables → Actions → Variables):
 `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_PROXY`, `SIGNALING_URL`, `TEXLIVE_ENDPOINT`.
-Test locally with `BASE_PATH=/Over-The-Leaf/ npm run build:pages && BASE_PATH=/Over-The-Leaf/ npx vite preview`.
 
-### Template thumbnails
+To test the Pages build locally:
 
-`npm run previews` (with `npm run dev` running) compiles every built-in template and
-saves page 1 as `public/template-previews/<slug>.png`.
+```bash
+BASE_PATH=/Over-The-Leaf/ npm run build:pages && BASE_PATH=/Over-The-Leaf/ npx vite preview
+```
+
+### GitHub sign-in
+
+- **Personal access token:** works right away. Use a fine-grained token with *Contents: read &
+  write* (and *Administration: write* to create repositories), or a classic token with the `repo` scope.
+- **Sign in with GitHub:** register a GitHub OAuth App, enable *Device Flow*, and set its client ID
+  in Settings → GitHub (or `VITE_GITHUB_CLIENT_ID` at build time). GitHub's device-flow endpoints
+  lack CORS headers: the dev server proxies them at `/github-oauth`; in production, deploy
+  `worker/github-oauth-proxy.js` (it holds no secrets) and set its URL as the OAuth proxy
+  (`VITE_GITHUB_OAUTH_PROXY`).
+
+Tokens are stored only in your browser.
+
+### Live collaboration
+
+Peers find each other through a WebRTC signaling server. It only introduces peers and never sees
+content, which is encrypted with the room password.
+
+```bash
+npm run signaling        # ws://localhost:4444 (the default in Settings)
+```
+
+For collaborators on other machines, host a signaling server everyone can reach and set its
+`wss://` URL in the Share dialog. Then **Share → Start live session** and send the invite link,
+which contains the room password.
+
+## Missing TeX files and fonts
+
+The three bundles hold most of TeX Live, not all of it. When TeX asks for a file that isn't in
+them (a font's metrics, a rare package, a class's logo), the engine can fetch that one file on
+demand:
+1. It asks `GET <endpoint>/<kpathsea format>/<file name>`.
+2. The endpoint looks the file up in `texlive-index.txt`, built by `npm run texlive-index` from
+   TeX Live's package database.
+3. It downloads that package from CTAN and returns the file. The browser caches every answer.
+
+- **`npm run dev`** serves the endpoint at `/texlive` (packages cached in `node_modules/.cache/texlive/`).
+- **Static deployments** need `worker/texlive-proxy.js`, because CTAN mirrors don't send CORS
+  headers. Point the app at it with Settings → Compiler → *Fetch missing TeX files from*, or build
+  with `VITE_TEXLIVE_ENDPOINT=<worker URL>`. Leave it empty to turn fetching off.
+
+XeLaTeX and LuaLaTeX have no system fonts in the browser. When a document asks for one of these
+fonts, Over-The-Leaf uses a free font with the same letter widths instead, on a copy of the
+sources, and the compiler tells you which:
+
+| Asked for | Used instead |
+|---|---|
+| Arial, Liberation Sans | Arimo |
+| Times New Roman, Liberation Serif | Tinos |
+| Helvetica · Times · Courier, Courier New · Palatino, Book Antiqua | TeX Gyre Heros · Termes · Cursor · Pagella |
+| Calibri · Cambria | Carlito · Caladea |
+| Georgia | Gelasio |
+| Verdana, Tahoma · Consolas | DejaVu Sans · DejaVu Sans Mono |
+
+To use the real font, upload its `.ttf`/`.otf` files to the project (e.g.
+`fonts/MyFont-Regular.ttf`, `fonts/MyFont-Bold.ttf`); `\setmainfont{My Font}` then finds them by name.
 
 ## Driving it with an agent (Claude Code etc.)
 
@@ -88,52 +400,50 @@ saves page 1 as `public/template-previews/<slug>.png`.
 claude mcp add over-the-leaf -- node /path/to/Over-The-Leaf/bridge/server.js
 ```
 
-The bridge prints a pairing token (also saved in `~/.config/over-the-leaf/bridge-token`).
-In the app, open **Settings → Agents**, turn on *Agent bridge* and paste the token. The
-agent then gets these tools:
+The bridge prints a pairing token (also saved in `~/.config/over-the-leaf/bridge-token`). In the
+app, open **Settings → Agents**, turn on *Agent bridge* and paste the token. The agent then gets
+these tools:
 
 `list_projects, current_project, create_project, open_project, list_files, read_file,
 write_file, edit_file, delete_file, rename_file, set_main_file, set_engine, compile,
 get_diagnostics, get_log, get_pdf, search_project, save_version, list_versions,
 restore_version, list_comments, add_comment, open_file, get_selection`
 
-A typical loop is *edit_file → compile → read errors → fix*. The bridge listens on
-`127.0.0.1` only, accepts browser connections only from localhost origins (extend with
-`OTL_ALLOWED_ORIGINS`), and requires the pairing token. You can change the port with
-`OTL_BRIDGE_PORT` and the token with `OTL_BRIDGE_TOKEN`.
+A typical loop is *edit_file → compile → read errors → fix*. The bridge listens on `127.0.0.1`
+only, accepts browser connections only from localhost origins (extend with
+`OTL_ALLOWED_ORIGINS`), and requires the pairing token. Change the port with `OTL_BRIDGE_PORT`
+and the token with `OTL_BRIDGE_TOKEN`.
 
 There are two alternatives:
-- **Folder sync**: link the project to a folder and let the agent edit files on disk.
-- **In-page API**: browser automation can call `await window.overTheLeaf.compile({})`,
-  `readFile({path})`, `writeFile({path, content})`, `editFile(...)` and so on. The methods
-  match the MCP tools.
+- **Folder sync:** link the project to a folder and let the agent edit files on disk.
+- **In-page API:** browser automation can call `await window.overTheLeaf.compile({})`,
+  `readFile({path})`, `writeFile({path, content})`, `editFile(...)` and so on. The methods match the MCP tools.
 
-## GitHub sign-in
+## Troubleshooting
 
-- **Personal access token**: works right away. Use a fine-grained token with *Contents:
-  read & write* (and *Administration: write* to create repos), or a classic token with
-  the `repo` scope.
-- **Sign in with GitHub**: register a GitHub OAuth App, enable *Device Flow*, and set its
-  client ID in Settings → GitHub (or `VITE_GITHUB_CLIENT_ID` at build time). GitHub's
-  device-flow endpoints lack CORS headers. The dev server proxies them at
-  `/github-oauth`; in production, deploy `worker/github-oauth-proxy.js` (a Cloudflare
-  Worker that holds no secrets) and set its URL as the OAuth proxy
-  (`VITE_GITHUB_OAUTH_PROXY`).
+| Symptom | Fix |
+|---|---|
+| *The TeX engine could not start* | When self-hosting: run `npm run assets` and reload. Otherwise check the browser has a few hundred MB of free storage. |
+| *Template class files are missing* | Run `npm run template-assets` and restart the dev server. |
+| *File `something.sty` not found* or *Font … not loadable* | Settings → Compiler → choose the *extra* bundle, or set up [on-demand TeX files](#missing-tex-files-and-fonts). |
+| A package needs `--shell-escape` (`minted`, `svg`, `gnuplottex`…) | Not possible in a browser sandbox. Use `listings` instead of `minted`, and convert SVGs to PDF before uploading. |
+| A fatal error leaves an old PDF on screen | TeX stops at the first fatal error and makes no PDF; fix the error shown in Logs. |
+| The compile seems stuck after an update | **Compile ▾ → Clean build** clears the cached auxiliary files. |
+| *📁 Folder* is missing | Folder sync needs Chrome or Edge (File System Access API). |
+| My library says *sign in* | The repository is private: sign in to GitHub in Settings → GitHub, or make the repository public. |
+| Want to start over | Settings → Reset (your sign-in and the TeX engine are kept unless you untick them). |
 
-Tokens are stored only in your browser.
+## Features in detail
 
-## Live collaboration
-
-Peers find each other through a WebRTC signaling server. It only introduces peers and
-never sees content, which is encrypted with the room password. Run one with:
-
-```bash
-npm run signaling        # ws://localhost:4444 (the default in Settings)
-```
-
-For collaborators on other machines, host the signaling server somewhere everyone can
-reach, and set its `wss://` URL in the Share dialog. Click **Share → Start live
-session** and send the invite link, which contains the room password.
+| | |
+|---|---|
+| **Compile in the browser** | pdfLaTeX, XeLaTeX, LuaLaTeX, plus BibTeX, Biber (BibLaTeX) and makeindex, using [texlyre-busytex](https://github.com/TeXlyre/texlyre-busytex) (TeX Live 2026 → WASM) in a Web Worker. Recompiles are incremental, like latexmk: extra passes, BibTeX and makeindex run only when references, citations, `.bib` files or index entries change. |
+| **Typst** | The official [Typst](https://github.com/typst/typst) compiler in WebAssembly ([typst.ts](https://github.com/Myriad-Dreamin/typst.ts)), loaded only when a Typst project is opened. Live preview (typically 5–30 ms per compile), highlighting, autocomplete, linting and folding ([codemirror-lang-typst](https://github.com/kxxt/codemirror-lang-typst)), formatting with [typstyle](https://github.com/Enter-tainer/typstyle), click-to-jump between PDF and source. Fonts are self-hosted, so it works offline. |
+| **LaTeX → Typst** | Adds a `.typ` next to every `.tex`: sections, emphasis, lists, maths via [tex2typst](https://github.com/qwinsi/tex2typst), figures, tables, code, citations, cross-references and bibliography. Commands without a Typst equivalent are listed at the top. Pasting LaTeX maths into a `.typ` file converts it. |
+| **Editor** | CodeMirror 6 with LaTeX/BibTeX highlighting; autocomplete for commands, environments, `\ref`, `\cite` (from your .bib), `\input` and `\includegraphics`; folding; find & replace; spell check; Vim/Emacs keybindings; formatting toolbar; symbol palette; figure, table and reference inserters; document outline. |
+| **PDF preview** | pdf.js with zoom, fit width/page, selectable text and dark mode. |
+| **Projects** | Multi-file projects, folders, drag & drop and upload, zip import/export, rename/move, main-document selection, duplicate, archive, groups, bulk actions, storage overview. |
+| **Themes** | Each theme is a small set of CSS variables in `src/themes.ts`. |
 
 ## Architecture
 
@@ -143,21 +453,23 @@ src/
   app.ts         project state; one path for edits from editor/agent/disk/collaborators; workspace UI
   editor.ts      CodeMirror 6 setup, LaTeX language, completion, folding, comments gutter
   compiler.ts    texlyre-busytex wrapper, incremental compiles, automatic bundle selection, log parser
+  fontsubst.ts   system-font substitution for XeLaTeX/LuaLaTeX
   typst.ts       Typst worker client      typst-worker.ts  typst.ts compiler in a Web Worker
   typst-format.ts typstyle (WASM)          tex-to-typst.ts  LaTeX → Typst converter
   universe.ts    Typst Universe index + template download (tar.gz reader)
   library.ts     “My library”: personal template repo (library.json) over the GitHub API
+  projects-view.ts dashboard project manager, saved templates, storage
   pdfview.ts     pdf.js viewer        synctex.ts   SyncTeX parser (forward + inverse)
   github.ts      GitHub REST (auth, import, push, pull)
   collab.ts      Yjs + y-webrtc session, presence, chat
   localfolder.ts File System Access API two-way sync
   agent.ts       window API + WebSocket client for the MCP bridge
-  templates.ts   template library + GitHub gallery   themes.ts   themes
+  templates*.ts  built-in templates + GitHub gallery   themes.ts   themes
   store.ts       IndexedDB persistence and settings
 bridge/server.js MCP server ⇄ WebSocket ⇄ browser tab
-worker/          optional OAuth CORS proxy
-scripts/         fetch-template-assets.mjs (publisher classes from CTAN), fetch-typst-fonts.mjs,
-                 generate-previews.mjs (template thumbnails), prepare-pages.mjs
+worker/          optional Cloudflare Workers: GitHub OAuth proxy, on-demand TeX Live files
+scripts/         asset downloads, TeX Live index, template previews, Pages packaging
+docs/media/      screenshots and GIFs in this README
 ```
 
 ## Limitations and roadmap
@@ -166,11 +478,11 @@ scripts/         fetch-template-assets.mjs (publisher classes from CTAN), fetch-
 - No visual (rich-text) editor or track changes yet. Comments and history cover review for now.
 - TeX's `--halt-on-error` mode means a fatal error produces no PDF; the previous PDF stays visible.
 - Folder sync needs a Chromium-based browser.
-- Typst: the bundled compiler is Typst 0.14.2; Universe templates that need a newer Typst are offered in their newest compatible version or hidden. Typst has no SyncTeX, so PDF↔source jumps match text.
+- Typst: the bundled compiler is Typst 0.14.2. Universe templates that need a newer Typst are offered in their newest compatible version or hidden. Typst has no SyncTeX, so PDF↔source jumps match text.
 - A desktop wrapper (Tauri) would remove the need for the OAuth proxy and allow larger local TeX trees.
 
 ## License
 
-AGPL-3.0-or-later, matching texlyre-busytex, which it builds on. Template class files
-in `public/template-assets/` keep their own licenses (see the README there).
+AGPL-3.0-or-later, matching texlyre-busytex, which it builds on. Template class files in
+`public/template-assets/` keep their own licenses (see the README there).
 Inspired by Overleaf, TeXlyre, Aldine, ColTex, TexLite and Scribe.
