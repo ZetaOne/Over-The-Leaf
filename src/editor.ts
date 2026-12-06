@@ -238,6 +238,8 @@ export class Editor {
       highlightSelectionMatches(),
       latexFold,
       keymap.of([
+        // Ctrl/⌘+Enter compiles (handled app-wide); don't let the default keymap also insert a blank line.
+        { key: 'Mod-Enter', run: () => true },
         ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap,
         ...completionKeymap, indentWithTab,
         { key: 'Mod-b', run: (v) => (this.isTypst ? wrapSelection(v, '*', '*') : wrapSelection(v, '\\textbf{', '}')) },
