@@ -245,6 +245,7 @@ export function settingsDialog(app: App | null) {
         check('autoCompile', 'Auto-compile while typing'),
         field('Auto-compile delay (ms)', bind('autoCompileDelay', h('input', { class: 'input', type: 'number', min: '300', step: '100' }), Number)),
         check('draftMode', 'Draft mode (skips images, faster)'),
+        check('stopOnFirstError', 'Stop at the first error (no PDF until every error is fixed; off = keep going like Overleaf)'),
         field('TeX Live package bundles', bind('texPackages', h('select', { class: 'input' },
           h('option', { value: 'auto' }, 'Automatic — start with basic, switch to a bigger bundle when a document needs it'),
           h('option', { value: 'basic' }, 'Basic (~95 MB download)'),

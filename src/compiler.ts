@@ -50,6 +50,8 @@ function autoLevel(): Level {
 }
 
 /** Log patterns that mean "a file/font is missing from this TeX Live bundle". */
+/** Missing fonts don't stop TeX (it typesets blank text), so these count even when a PDF came out. */
+const FONT_MISSING_RE = /Font \\?\S+ .*not loadable|Metric \(TFM\) file not found/i;
 const MISSING_RE = /(File `[^']+' not found|cannot open (?:encoding )?file|Font \\?\S+ .*not loadable|Metric \(TFM\) file not found|could not find|I can't find file|not found in the database|kpathsea: Running mktex)/i;
 
 export function engineReady() {
@@ -183,6 +185,8 @@ async function doCompile(req: CompileRequest, onStatus: Status): Promise<Compile
     for (const f of files) if (f.path in changed) f.content = changed[f.path];
     fontSubs = subs;
   }
+  // Read by the patched busytex pipeline (scripts/patch-busytex.mjs): restores --halt-on-error.
+  if (settings.get().stopOnFirstError) files.push({ path: '.otl-halt-on-error', content: '' });
   const extra = Object.entries(req.extraFiles || {}).filter(([p]) => !(p in req.files)).map(([path, content]) => ({ path, content }));
   const inputs = [...files, ...extra];
   const inputPaths = new Set(inputs.map((f) => f.path));
@@ -203,7 +207,8 @@ async function doCompile(req: CompileRequest, onStatus: Status): Promise<Compile
     const auto = settings.get().texPackages === 'auto';
     let level: Level = auto ? autoLevel() : (settings.get().texPackages as Level);
     let r = await go(auto ? level : null);
-    while (auto && !r.pdf?.byteLength && MISSING_RE.test(r.log || '') && level !== 'extra') {
+    // Without --halt-on-error a missing font still yields a PDF (with blank text), so look at the log, not just the PDF.
+    while (auto && (r.pdf?.byteLength ? FONT_MISSING_RE : MISSING_RE).test(texLog(r)) && level !== 'extra') {
       level = LEVELS[LEVELS.indexOf(level) + 1];
       localStorage.setItem(LEVEL_KEY, level);
       onStatus(`Document needs more of TeX Live — fetching the “${level}” bundle (one-time download)…`);
@@ -290,6 +295,12 @@ async function doCompile(req: CompileRequest, onStatus: Status): Promise<Compile
     durationMs: performance.now() - t0,
     passes,
   };
+}
+
+/** The TeX passes' own logs (not BibTeX's or busytex's banner), for spotting missing files. */
+function texLog(r: CompileResult) {
+  const tex = (r.logs || []).filter((l) => /latex/.test(l.cmd)).map((l) => `${l.log}\n${l.stdout}`).join('\n');
+  return tex || r.log || '';
 }
 
 /** A pragmatic TeX log parser: tracks the open-file stack via parentheses and extracts errors, warnings and bad boxes. */

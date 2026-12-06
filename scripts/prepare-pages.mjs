@@ -19,6 +19,8 @@ if (!existsSync(join(dir, 'busytex.wasm'))) {
   console.log('Downloading TeX Live WASM assets…');
   execFileSync('npx', ['texlyre-busytex', 'download-assets', core], { stdio: 'inherit' });
 }
+// LaTeX errors keep the PDF (see scripts/patch-busytex.mjs).
+execFileSync('node', [new URL('./patch-busytex.mjs', import.meta.url).pathname, join(dir, 'busytex_pipeline.js')], { stdio: 'inherit' });
 
 const manifest = {};
 for (const name of readdirSync(dir)) {
