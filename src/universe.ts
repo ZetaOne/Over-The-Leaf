@@ -2,9 +2,9 @@
 // Everything is fetched on demand, straight from the registry's CDN (it allows
 // cross-origin requests), so nothing is downloaded until the user opens the tab.
 const REG = 'https://packages.typst.org/preview';
-/** Typst version inside the bundled WebAssembly compiler (typst.ts 0.7.0). Templates that need a newer
+/** Typst version inside the bundled WebAssembly compiler (typst.ts 0.8.0-rc4). Templates that need a newer
  *  compiler are offered in their newest compatible version, or hidden if none exists. */
-export const TYPST_VERSION = '0.14.2';
+export const TYPST_VERSION = '0.15.1';
 
 export interface UniverseTemplate {
   name: string; version: string; description: string; license: string;
