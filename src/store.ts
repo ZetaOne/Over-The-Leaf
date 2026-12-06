@@ -20,6 +20,8 @@ export interface Project {
   /** TeX Live packages the WebAssembly bundle lacks, kept in the browser's package cache (not in the
    *  project's files) and added to every compile. Standard TeX installs already have them. */
   texPackages?: string[];
+  /** Two-way sync with a Google Drive folder (gdrive.ts). */
+  drive?: import('./gdrive').DriveLink;
 }
 
 export type FileContent = string | Uint8Array;
@@ -298,6 +300,8 @@ export interface Settings {
   texPackages: 'auto' | 'basic' | 'recommended' | 'extra';
   /** On-demand TeX Live endpoint: files missing from the bundles are fetched from <url>/<format>/<name>. */
   texliveEndpoint: string;
+  googleClientId: string;
+  googleDriveFullAccess: boolean;
   draftMode: boolean;
   stopOnFirstError: boolean;
 }
@@ -328,6 +332,8 @@ const DEFAULTS: Settings = {
   agentBridgeToken: '',
   texPackages: 'auto',
   texliveEndpoint: import.meta.env.VITE_TEXLIVE_ENDPOINT || (import.meta.env.DEV ? '/texlive' : ''),
+  googleClientId: import.meta.env.VITE_GOOGLE_CLIENT_ID || '',
+  googleDriveFullAccess: false,
   draftMode: false,
   stopOnFirstError: false,
 };

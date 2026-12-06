@@ -32,6 +32,7 @@ jobs:
           BASE_PATH: /${{ github.event.repository.name }}/
           VITE_GITHUB_CLIENT_ID: ${{ vars.GITHUB_OAUTH_CLIENT_ID }}
           VITE_GITHUB_OAUTH_PROXY: ${{ vars.GITHUB_OAUTH_PROXY }}
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
           VITE_SIGNALING: ${{ vars.SIGNALING_URL }}
           VITE_TEXLIVE_ENDPOINT: ${{ vars.TEXLIVE_ENDPOINT }}
       - name: Add TeX Live WASM assets, split files over 100 MB

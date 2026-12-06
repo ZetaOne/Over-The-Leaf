@@ -1,5 +1,6 @@
 // Application core: project state, file operations (one code path for edits coming
 // from the editor, agents, the local folder or collaborators), compile, and the workspace UI.
+import { DriveSync, driveSignedIn, type DriveLink } from './gdrive';
 import { forwardPoint, inversePoint } from './typst-sync';
 import * as store from './store';
 import { settings, isTextPath, type Project, type FileContent } from './store';
@@ -15,7 +16,7 @@ import { h, $, modal, promptDialog, confirmDialog, toast, menu, debounce, downlo
 import { THEMES } from './themes';
 import { logoElement } from './logo';
 
-type Source = 'editor' | 'agent' | 'disk' | 'collab' | 'ui';
+type Source = 'editor' | 'agent' | 'disk' | 'collab' | 'ui' | 'drive';
 type DrawerKind = 'history' | 'comments' | 'chat' | null;
 
 export class App {
@@ -26,6 +27,7 @@ export class App {
   synctex: SyncTex | null = null;
   collab: CollabSession | null = null;
   folder: FolderSync | null = null;
+  drive: DriveSync | null = null;
   compiling = false;
   editor!: Editor;
   pdf!: PdfView;
@@ -76,6 +78,7 @@ export class App {
     this.pendingSaves.set(path, content);
     this.flushSaves();
     if (source !== 'disk') this.folder?.write(path, content).catch((e) => console.warn(e));
+    if (source !== 'drive') this.drive?.write(path, content);
     const editorIsLive = source === 'editor' && !!this.boundYText && this.boundYText === this.collab?.text(path);
     if (this.collab && source !== 'collab' && !editorIsLive) this.collab.setFile(path, content);
     if (source !== 'editor' && path === this.current && typeof content === 'string' && !(this.collab && this.collab.text(path))) {
@@ -95,6 +98,7 @@ export class App {
     this.pendingSaves.delete(path);
     await store.deleteFile(this.project.id, path);
     if (source !== 'disk') this.folder?.remove(path);
+    if (source !== 'drive') this.drive?.remove(path);
     if (this.collab && source !== 'collab') this.collab.deleteFile(path);
     this.editor.forget(path);
     if (this.current === path) {
@@ -156,6 +160,10 @@ export class App {
     const handle = await store.getHandle(id);
     if (handle && (await ensurePermission(handle, false))) this.startFolderSync(handle, false);
     else if (handle) this.setStatus('Linked folder needs permission — click “Folder” to reconnect');
+    if (p.drive) {
+      if (driveSignedIn()) this.startDriveSync(p.drive);
+      else this.setStatus('Google Drive link needs sign-in — click “Drive” to reconnect');
+    }
     if (p.collabRoom) this.setStatus('This project was shared. Use Share → Rejoin to reconnect to collaborators.');
     // Warm up the engine, then compile once.
     this.compile();
@@ -165,6 +173,9 @@ export class App {
     this.flushSaves.flush();
     this.folder?.stop();
     this.folder = null;
+    this.drive?.flush();
+    this.drive?.stop();
+    this.drive = null;
     this.collab?.destroy();
     this.collab = null;
     this.project = null;
@@ -229,6 +240,8 @@ export class App {
       wc ? h('span', { title: 'Approximate word count of this file (main text, excluding commands and maths)' }, `${wc.words} words`) : null,
       h('span', { class: 'grow' }),
       this.folder ? h('span', { title: 'Synced with a folder on disk' }, '📁 folder sync') : null,
+      this.drive ? h('span', { title: this.drive.lastError || `Google Drive: ${this.drive.link.folderName}` , style: this.drive.status === 'error' || this.drive.status === 'signin' ? 'color:var(--danger)' : '' },
+        { idle: '☁ Drive synced', syncing: '☁ syncing…', error: '☁ Drive error', signin: '☁ Drive: sign in' }[this.drive.status]) : null,
       this.collab ? h('span', null, `👥 ${this.collab.peers().length} online`) : null,
       h('span', null, settings.get().keymap !== 'default' ? settings.get().keymap.toUpperCase() : ''),
     ].filter((x): x is HTMLSpanElement => !!x));
@@ -386,6 +399,40 @@ export class App {
     this.folder = fs;
     await store.saveHandle(this.project.id, handle);
     this.setStatus(`Syncing with folder “${handle.name}”`);
+    this.updateEditorStatus();
+  }
+
+  // ================= Google Drive =================
+  /** Start syncing with a linked Drive folder; `prefer` settles clashes on the first link. */
+  async startDriveSync(link: DriveLink, prefer: 'local' | 'drive' = 'local') {
+    if (!this.project) return;
+    this.drive?.stop();
+    const project = this.project;
+    const saveLink = debounce(() => { if (this.project === project) { project.drive = ds.link; store.saveProject(project); } }, 500);
+    const ds = new DriveSync(link, (changes) => {
+      for (const [p, c] of changes) {
+        if (c === null) this.removeFile(p, 'drive');
+        else this.setFile(p, c, 'drive');
+      }
+      this.setStatus(`Picked up ${changes.size} change(s) from Google Drive`);
+    }, saveLink, () => this.updateEditorStatus());
+    this.drive = ds;
+    project.drive = link;
+    await store.saveProject(project);
+    this.updateEditorStatus();
+    await ds.start(this.fileRecord(), prefer);
+    if (ds.status === 'idle') this.setStatus(`Synced with Google Drive folder “${link.folderName}”`);
+    else if (ds.lastError) toast(ds.lastError, 'error', 8000);
+  }
+
+  async stopDriveSync() {
+    if (!this.project) return;
+    await this.drive?.flush();
+    this.drive?.stop();
+    this.drive = null;
+    delete this.project.drive;
+    await store.saveProject(this.project);
+    this.setStatus('Google Drive unlinked (the Drive folder is kept)');
     this.updateEditorStatus();
   }
 
@@ -584,6 +631,7 @@ export class App {
       h('button', { class: 'icon-btn', title: 'Share & collaborate live (peer-to-peer)', onclick: () => (window as unknown as { otlDialogs: Dialogs }).otlDialogs.share() }, '👥 Share'),
       h('button', { class: 'icon-btn', title: 'GitHub sync', onclick: () => (window as unknown as { otlDialogs: Dialogs }).otlDialogs.github() }, githubMark(), ' GitHub'),
       h('button', { class: 'icon-btn', title: 'Sync with a folder on this computer', onclick: () => (window as unknown as { otlDialogs: Dialogs }).otlDialogs.folder() }, '📁 Folder'),
+      h('button', { class: 'icon-btn', title: 'Sync with Google Drive (any browser)', onclick: () => (window as unknown as { otlDialogs: Dialogs }).otlDialogs.drive() }, '☁ Drive'),
       h('button', { class: 'icon-btn', title: 'Version history', onclick: () => this.toggleDrawer('history') }, '🕘 History'),
       h('button', { class: 'icon-btn', title: 'Review comments', onclick: () => this.toggleDrawer('comments') }, '💬 Review'),
       h('button', { class: 'icon-btn', title: 'Chat with collaborators', onclick: () => this.toggleDrawer('chat') }, '🗨 Chat'),
@@ -967,7 +1015,7 @@ export class App {
 }
 
 // ---------- small view helpers ----------
-export interface Dialogs { share(): void; github(): void; folder(): void; settings(): void }
+export interface Dialogs { share(): void; github(): void; folder(): void; drive(): void; settings(): void }
 
 function diagRow(d: Diagnostic, onClick: () => void) {
   return h('div', { class: `diag ${d.severity}`, onclick: onClick },

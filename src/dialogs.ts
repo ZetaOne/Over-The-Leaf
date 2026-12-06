@@ -12,7 +12,7 @@ import * as T from './texttools';
 import { h, modal, toast, confirmDialog, promptDialog, timeAgo, progressOverlay } from './ui/dom';
 
 export function installDialogs(app: App) {
-  const d = { share: () => shareDialog(app), github: () => githubDialog(app), folder: () => folderDialog(app), settings: () => settingsDialog(app) };
+  const d = { share: () => shareDialog(app), github: () => githubDialog(app), folder: () => folderDialog(app), drive: () => driveDialog(app), settings: () => settingsDialog(app) };
   (window as unknown as { otlDialogs: typeof d }).otlDialogs = d;
   app.setHooks({ ...(app as unknown as { hooks: object }).hooks, drawer: (k) => renderDrawer(app, k) });
   return d;
@@ -193,6 +193,89 @@ export function repoPicker(onPick: (r: gh.GhRepo) => void) {
 }
 
 // ================= Local folder =================
+// ================= Google Drive =================
+const DRIVE_SETUP = () => h('div', { class: 'small' },
+  h('p', null, 'Google Drive sync needs a (free) Google OAuth client ID for this site. It is not a secret and needs no server:'),
+  h('ol', null,
+    h('li', null, 'Open ', h('a', { href: 'https://console.cloud.google.com/apis/credentials', target: '_blank', rel: 'noopener' }, 'Google Cloud Console → Credentials'), ' (create a project if asked) and enable the ', h('b', null, 'Google Drive API'), '.'),
+    h('li', null, h('b', null, 'OAuth consent screen'), ': External; add yourself as a test user (or publish the app).'),
+    h('li', null, h('b', null, 'Create credentials → OAuth client ID → Web application'), '. Under ', h('i', null, 'Authorized JavaScript origins'), ' add ', h('code', null, location.origin), '.'),
+    h('li', null, 'Paste the client ID below (or build the site with ', h('code', null, 'VITE_GOOGLE_CLIENT_ID'), ').')));
+
+async function driveDialog(app: App) {
+  const g = await import('./gdrive');
+  const body = h('div');
+  let m: ReturnType<typeof modal> | null = null;
+  const close = () => m?.close();
+  const busy = (el: HTMLButtonElement, label: string) => { el.disabled = true; el.textContent = label; };
+  const render = async () => {
+    const project = app.project!;
+    if (!g.driveConfigured()) {
+      const id = h('input', { class: 'input', placeholder: '1234567890-abc….apps.googleusercontent.com' }) as HTMLInputElement;
+      body.replaceChildren(
+        h('p', null, 'Keep this project in a Google Drive folder and edit it from any browser or computer (Firefox and Safari included). Edits sync both ways: change a file in Drive and it appears here within ~15 s.'),
+        DRIVE_SETUP(),
+        h('label', { class: 'field' }, h('span', null, 'Google OAuth client ID'), id),
+        h('button', { class: 'btn primary', onclick: () => { if (id.value.trim()) { settings.set({ googleClientId: id.value.trim() }); render(); } } }, 'Save'));
+      return;
+    }
+    if (!g.driveSignedIn()) {
+      const signIn = h('button', { class: 'btn primary' }, h('span', null, 'Sign in with Google')) as HTMLButtonElement;
+      signIn.onclick = async () => {
+        busy(signIn, 'Waiting for Google…');
+        try { await g.driveSignIn(); if (project.drive && !app.drive) await app.startDriveSync(project.drive); render(); }
+        catch (e) { toast((e as Error).message, 'error', 8000); render(); }
+      };
+      body.replaceChildren(
+        h('p', null, project.drive ? `This project is linked to the Drive folder “${project.drive.folderName}”. Sign in to resume syncing.` : 'Sign in with your Google account to keep this project in Google Drive.'),
+        h('p', { class: 'small muted' }, settings.get().googleDriveFullAccess
+          ? 'Full access: Over-The-Leaf can see every file in your Drive (needed to pick up files you add to the folder yourself).'
+          : 'Over-The-Leaf only sees files and folders it created (drive.file). Change this in Settings → Google.'),
+        signIn);
+      return;
+    }
+    const account = await g.driveAccount().catch(() => '');
+    if (project.drive) {
+      const ds = app.drive;
+      const syncNow = h('button', { class: 'btn primary' }, '⟳ Sync now') as HTMLButtonElement;
+      syncNow.onclick = async () => { busy(syncNow, 'Syncing…'); if (app.drive) await app.drive.start(app.fileRecord()); else await app.startDriveSync(project.drive!); render(); };
+      body.replaceChildren(
+        h('p', null, '✅ Linked to ', h('a', { href: g.driveFolderUrl(project.drive.folderId), target: '_blank', rel: 'noopener' }, `My Drive › Over-The-Leaf › ${project.drive.folderName}`), account ? ` (${account})` : ''),
+        h('p', { class: 'small' }, ds ? ({ idle: `Up to date${project.drive.lastSync ? ` · last sync ${new Date(project.drive.lastSync).toLocaleTimeString()}` : ''}`, syncing: 'Syncing…', error: `Error: ${ds.lastError}`, signin: 'Sign in again to continue.' }[ds.status]) : 'Not syncing in this tab.'),
+        h('p', { class: 'small muted' }, 'Edits here are uploaded after a 2-second pause; changes made in Drive are picked up every 15 seconds while this tab is visible. If both sides change the same file, yours stays and Drive’s copy is added as “… (from Drive)”.'),
+        h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, syncNow,
+          h('button', { class: 'btn', onclick: async () => { if (await confirmDialog('Unlink Google Drive?', 'The project stays here and the Drive folder stays in Drive; they just stop syncing.', 'Unlink')) { await app.stopDriveSync(); render(); } } }, 'Unlink'),
+          h('button', { class: 'btn', onclick: () => { g.driveSignOut(); app.drive?.stop(); app.drive = null; render(); } }, 'Sign out of Google')));
+      return;
+    }
+    // Signed in, not linked yet.
+    const create = h('button', { class: 'btn primary' }, `＋ Create “${project.name}” in Drive`) as HTMLButtonElement;
+    create.onclick = async () => {
+      busy(create, 'Creating folder…');
+      try { const f = await g.newProjectFolder(project.name); await app.startDriveSync({ folderId: f.id, folderName: f.name, files: {} }); render(); }
+      catch (e) { toast((e as Error).message, 'error', 8000); render(); }
+    };
+    const existing = h('div', { class: 'small muted' }, 'Looking for existing folders…');
+    body.replaceChildren(
+      h('p', null, 'Signed in', account ? ` as ${account}` : '', '. Link this project to a folder in ', h('b', null, 'My Drive › Over-The-Leaf'), ':'),
+      create, h('h4', null, 'Or link an existing folder'), existing);
+    try {
+      const folders = await g.projectFolders();
+      existing.replaceChildren(...(folders.length ? folders.map((f) => h('div', { class: 'row', style: 'gap:8px;margin:4px 0' },
+        h('span', { class: 'grow' }, '📁 ', f.name),
+        h('button', { class: 'btn small', onclick: async () => {
+          const prefer = await new Promise<'local' | 'drive' | null>((res) => modal('Which version wins?', h('p', null, `If “${f.name}” and this project both have a file, which copy should be kept?`), [
+            { label: 'Cancel', onClick: () => res(null) }, { label: 'Drive’s files', onClick: () => res('drive') }, { label: 'This project’s files', primary: true, onClick: () => res('local') }]));
+          if (!prefer) return;
+          await app.startDriveSync({ folderId: f.id, folderName: f.name, files: {} }, prefer); render();
+        } }, 'Link'))) : [h('span', null, 'No project folders yet.')]));
+    } catch (e) { existing.textContent = (e as Error).message; }
+  };
+  m = modal('Google Drive', body, [{ label: 'Close' }], { wide: true });
+  void close;
+  await render();
+}
+
 async function folderDialog(app: App) {
   if (!folderSupported()) {
     modal('Folder sync', h('p', null, 'Folder sync uses the File System Access API, available in Chromium-based browsers (Chrome, Edge, Brave, Opera). You can still upload/download zips and use the agent bridge.'), [{ label: 'OK' }]);
@@ -217,7 +300,7 @@ async function folderDialog(app: App) {
 // ================= Settings =================
 export function settingsDialog(app: App | null) {
   const s = settings.get();
-  const tabs = ['Appearance', 'Editor', 'Compiler', 'GitHub', 'Agents', 'Storage', 'Reset'];
+  const tabs = ['Appearance', 'Editor', 'Compiler', 'GitHub', 'Google', 'Agents', 'Storage', 'Reset'];
   let active = 'Appearance';
   const body = h('div');
   const bind = <K extends keyof Settings>(k: K, el: HTMLInputElement | HTMLSelectElement, conv: (v: string) => Settings[K] = (v) => v as Settings[K]) => {
@@ -255,6 +338,11 @@ export function settingsDialog(app: App | null) {
         field('Fetch missing TeX files from (on-demand TeX Live; empty = off)', bind('texliveEndpoint', h('input', { class: 'input', placeholder: 'https://otl-texlive.<you>.workers.dev' }))),
         h('p', { class: 'small muted' }, 'When a package, font or style isn’t in the bundles, TeX asks this server for just that file (like MiKTeX’s install-on-the-fly). The dev server provides /texlive; for the live site deploy worker/texlive-proxy.js (see README). Only file names are sent.'),
         h('button', { class: 'btn', onclick: () => { resetEngine(); toast('Engine restarted'); app?.compile(); } }, 'Restart TeX engine')),
+      Google: () => h('div', null,
+        h('p', null, 'Google Drive sync (☁ Drive in a project) keeps projects in My Drive › Over-The-Leaf, in any browser.'),
+        DRIVE_SETUP(),
+        field('Google OAuth client ID', bind('googleClientId', h('input', { class: 'input', placeholder: '…apps.googleusercontent.com' }))),
+        check('googleDriveFullAccess', 'Full Drive access: also pick up files I add to project folders myself (e.g. via Drive for desktop). Off = Over-The-Leaf only sees files it created.')),
       GitHub: () => h('div', null,
         gh.isSignedIn() ? h('p', null, 'Signed in as ', h('b', null, settings.get().githubUser), ' ', h('button', { class: 'btn', onclick: () => { gh.signOut(); render(); } }, 'Sign out'))
           : h('button', { class: 'btn primary', onclick: () => githubLoginDialog(render) }, githubMark(), ' Connect GitHub'),
@@ -336,7 +424,7 @@ function resetPane(app: App | null): HTMLElement {
 }
 
 /** Settings that make up "who I am and what I'm connected to"; kept by Reset unless asked otherwise. */
-const AUTH_KEYS = ['githubToken', 'githubUser', 'githubClientId', 'githubOAuthProxy', 'libraryRepo', 'agentBridge', 'agentBridgeUrl', 'agentBridgeToken', 'texliveEndpoint', 'displayName'] as const;
+const AUTH_KEYS = ['githubToken', 'githubUser', 'githubClientId', 'githubOAuthProxy', 'libraryRepo', 'agentBridge', 'agentBridgeUrl', 'agentBridgeToken', 'texliveEndpoint', 'displayName', 'googleClientId', 'googleDriveFullAccess'] as const;
 
 async function resetEverything(keepTex: boolean, keepAuth: boolean) {
   // Only what the user actually stored, so built-in defaults (e.g. a new OAuth client id) still apply later.

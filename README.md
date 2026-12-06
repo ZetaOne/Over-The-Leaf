@@ -34,7 +34,7 @@
   - [GitHub, folders, history, collaboration](#github-folders-history-and-collaboration) · [Keyboard shortcuts](#keyboard-shortcuts) · [Where your data lives](#where-your-data-lives)
 - [Adding your own templates](#adding-your-own-templates)
 - [Install and run it yourself](#install-and-run-it-yourself)
-- [Deploying](#deploying)
+- [Deploying](#deploying) · [Google Drive sync](#google-drive-sync)
 - [Missing TeX files and fonts](#missing-tex-files-and-fonts)
 - [Driving it with an agent](#driving-it-with-an-agent-claude-code-etc)
 - [Troubleshooting](#troubleshooting)
@@ -81,8 +81,15 @@ Type a project name first, then click a card to create the project.
 
 ### Errors, logs and SyncTeX
 
-When a compile fails, the **Logs** panel opens with the parsed errors and warnings. Click one to
-jump to the file and line; the line is also marked in the editor. *Raw log* shows TeX's full output.
+When a compile reports errors, the **Logs** panel opens with the parsed errors and warnings. Click
+one to jump to the file and line; the line is also marked in the editor. *Raw log* shows TeX's full
+output. As on Overleaf, TeX keeps going past errors, so you still get a PDF to look at. To stop at
+the first error instead, tick Settings → Compiler → *Stop at the first error*.
+
+`minted` works without shell escape. The app swaps in a stand-in built on `listings` with
+Pygments-like colours. It supports `minted`, `\mintinline`, `\inputminted`, `\setminted` and the usual
+options (`linenos`, `frame`, `bgcolor`, `fontsize`, `breaklines`…). If the project has its own
+`minted.sty`, that file is used instead.
 
 **SyncTeX** links the PDF and the source:
 - **Double-click** the PDF to jump to the source line.
@@ -95,7 +102,9 @@ jump to the file and line; the line is also marked in the editor. *Raw log* show
 Typst projects (built-in *Typst* templates, Typst Universe, or any `.typ` file) compile in
 milliseconds and the preview updates **as you type**. You also get Typst highlighting,
 autocomplete, formatting (Shift+Alt+F), and `@preview` packages fetched on demand.
-**Compile ▾ → Convert this project to Typst…** translates a LaTeX project.
+**Compile ▾ → Convert this project to Typst…** translates a LaTeX project. The compiler is
+Typst 0.15.1. Typst has no SyncTeX, so the app makes its own: double-click the PDF and you land on
+the exact source line, and **→ PDF** highlights the exact spot. Both work across `#include`d files.
 
 <p align="center"><img src="docs/media/typst.gif" alt="Typing a heading, inline maths and a table into a Typst document; the PDF preview updates after each keystroke, in about 30 ms" width="800"></p>
 
@@ -125,6 +134,7 @@ GitHub Light, Sepia and High Contrast. **◐** in the PDF toolbar gives a dark P
 | Button | What it does |
 |---|---|
 | **GitHub** | Sign in (or paste a token), create a repository from the project, **push** it as one commit, **pull** changes, see recent commits. See [GitHub sign-in](#github-sign-in). |
+| **☁ Drive** | Keep the project in your Google Drive (*My Drive › Over-The-Leaf › project*). Works in any browser, including Firefox and Safari. Edits upload after a 2 s pause, and changes made in Drive (another computer, Drive for desktop) arrive within about 15 s. See [Google Drive sync](#google-drive-sync). |
 | **📁 Folder** | Link the project to a folder on your computer (Chrome/Edge). Edits made on disk by your own editor, git or an AI agent appear within about 2 s, and edits in the app are written back. |
 | **🕘 History** | Automatic and labelled versions, side-by-side diffs, restore a file or the whole project. |
 | **💬 Review** | Line comments with replies; resolve and re-open. They travel with the project (`.overtheleaf/comments.json`). |
@@ -150,8 +160,9 @@ Vim and Emacs keybindings are in Settings → Editor.
 ### Where your data lives
 
 Everything is stored in **this browser** (IndexedDB): projects, history, comments, saved templates
-and settings. Nothing is uploaded unless you push to GitHub or start a live session. To move to
-another computer, push to GitHub or download a `.zip`.
+and settings. Nothing is uploaded unless you push to GitHub, link Google Drive or start a live
+session. To move to another computer, link the project to Google Drive, push it to GitHub, or
+download a `.zip`.
 
 - **Back up:** Settings → Reset → *Download a backup of all projects (.zip)*, or select projects and click *.zip*.
 - **Start from scratch:** Settings → **Reset** erases all of it after a backup offer and a typed confirmation. Two boxes, ticked by default, keep your GitHub sign-in and keys and the downloaded TeX Live engine.
@@ -330,7 +341,7 @@ Deployment steps for each worker are at the top of its file.
    `public/sw.js` joins them back in the browser.
 
 Optional repository variables (Settings → Secrets and variables → Actions → Variables):
-`GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_PROXY`, `SIGNALING_URL`, `TEXLIVE_ENDPOINT`.
+`GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_PROXY`, `GOOGLE_CLIENT_ID`, `SIGNALING_URL`, `TEXLIVE_ENDPOINT`.
 
 To test the Pages build locally:
 
@@ -349,6 +360,25 @@ BASE_PATH=/Over-The-Leaf/ npm run build:pages && BASE_PATH=/Over-The-Leaf/ npx v
   (`VITE_GITHUB_OAUTH_PROXY`).
 
 Tokens are stored only in your browser.
+
+### Google Drive sync
+
+The browser talks to the Drive API directly, so no server is needed. You do need a Google OAuth
+client ID, which is free:
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project and enable the **Google Drive API**.
+2. Under *Google Auth Platform*, set up the consent screen. While the app is in *Testing*, add your own Google account as a test user.
+3. Create an OAuth client of type **Web application**. Under *Authorized JavaScript origins*, add the site's origin: for example `https://<you>.github.io`, and `http://localhost:5173` for development.
+4. Paste the client ID into **☁ Drive** or Settings → Google, or build with `VITE_GOOGLE_CLIENT_ID` (the `GOOGLE_CLIENT_ID` repository variable for Pages).
+
+By default the app asks for the `drive.file` scope, which only covers files the app itself created.
+That's enough to sync projects between browsers that use this app. To link folders you made or
+uploaded in Drive yourself, tick Settings → Google → *full Drive access*.
+
+The sign-in token lives in the tab's session storage and expires after about an hour. The
+**☁ Drive** button signs you back in. If both sides changed the same file between syncs, your copy
+stays and Drive's copy is added next to it as `name (from Drive).ext`. Unlinking keeps the Drive
+folder.
 
 ### Live collaboration
 
@@ -426,10 +456,11 @@ There are two alternatives:
 | *The TeX engine could not start* | When self-hosting: run `npm run assets` and reload. Otherwise check the browser has a few hundred MB of free storage. |
 | *Template class files are missing* | Run `npm run template-assets` and restart the dev server. |
 | *File `something.sty` not found* or *Font … not loadable* | Settings → Compiler → choose the *extra* bundle, or set up [on-demand TeX files](#missing-tex-files-and-fonts). |
-| A package needs `--shell-escape` (`minted`, `svg`, `gnuplottex`…) | Not possible in a browser sandbox. Use `listings` instead of `minted`, and convert SVGs to PDF before uploading. |
-| A fatal error leaves an old PDF on screen | TeX stops at the first fatal error and makes no PDF; fix the error shown in Logs. |
+| A package needs `--shell-escape` (`svg`, `gnuplottex`…) | Not possible in a browser sandbox. Convert SVGs to PDF before uploading. (`minted` works through a built-in stand-in.) |
+| An old PDF stays on screen | Some errors are fatal (for example a missing file or a runaway argument), and TeX can't produce a PDF. Fix the first error shown in Logs. |
 | The compile seems stuck after an update | **Compile ▾ → Clean build** clears the cached auxiliary files. |
-| *📁 Folder* is missing | Folder sync needs Chrome or Edge (File System Access API). |
+| *📁 Folder* is missing | Folder sync needs Chrome or Edge (File System Access API). In other browsers, use **☁ Drive**. |
+| ☁ Drive says *sign in* or *Error 400: redirect_uri_mismatch / origin* | Sign in again (tokens last about an hour). Add the exact site origin to the OAuth client's *Authorized JavaScript origins*. |
 | My library says *sign in* | The repository is private: sign in to GitHub in Settings → GitHub, or make the repository public. |
 | Want to start over | Settings → Reset (your sign-in and the TeX engine are kept unless you untick them). |
 
@@ -463,6 +494,9 @@ src/
   github.ts      GitHub REST (auth, import, push, pull)
   collab.ts      Yjs + y-webrtc session, presence, chat
   localfolder.ts File System Access API two-way sync
+  gdrive.ts      Google Drive sign-in (Google Identity Services) and two-way sync over Drive REST v3
+  typst-sync.ts  exact PDF ↔ source jumps for Typst (position markers in a throwaway compile)
+  tex/minted.sty listings-based stand-in for minted
   agent.ts       window API + WebSocket client for the MCP bridge
   templates*.ts  built-in templates + GitHub gallery   themes.ts   themes
   store.ts       IndexedDB persistence and settings
@@ -474,11 +508,10 @@ docs/media/      screenshots and GIFs in this README
 
 ## Limitations and roadmap
 
-- No shell escape (so `minted` and similar packages won't work): the engine runs in a browser sandbox.
+- No shell escape: the engine runs in a browser sandbox. `minted` is covered by a stand-in, but packages that run external programs (`svg` via Inkscape, `gnuplottex`…) won't work.
 - No visual (rich-text) editor or track changes yet. Comments and history cover review for now.
-- TeX's `--halt-on-error` mode means a fatal error produces no PDF; the previous PDF stays visible.
-- Folder sync needs a Chromium-based browser.
-- Typst: the bundled compiler is Typst 0.14.2. Universe templates that need a newer Typst are offered in their newest compatible version or hidden. Typst has no SyncTeX, so PDF↔source jumps match text.
+- Folder sync needs a Chromium-based browser. Other browsers can use Google Drive sync instead.
+- Typst: the bundled compiler is Typst 0.15.1. Universe templates that need a newer Typst are offered in their newest compatible version or hidden.
 - A desktop wrapper (Tauri) would remove the need for the OAuth proxy and allow larger local TeX trees.
 
 ## License
