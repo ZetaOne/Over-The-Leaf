@@ -1,0 +1,197 @@
+% Over-The-Leaf stand-in for minted.
+% The real minted runs Python (Pygments) through shell escape, which a browser cannot do.
+% This file implements minted's user commands on top of listings, so documents that use
+% minted compile in the browser with similar (simpler) syntax highlighting. It is added to
+% the compile only when a document loads minted and the project has no minted.sty of its own.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{minted}[2026/12/07 Over-The-Leaf stand-in: minted on listings]
+\DeclareOption*{}
+\ProcessOptions\relax
+\RequirePackage{listings}
+\RequirePackage{xcolor}
+\IfFileExists{lstautogobble.sty}{\RequirePackage{lstautogobble}}{}
+\PackageInfo{minted}{Over-The-Leaf: minted is emulated with listings (no shell escape in the browser)}
+
+% Colours close to Pygments' default style.
+\definecolor{otlmKeyword}{HTML}{008000}
+\definecolor{otlmKeywordB}{HTML}{B00040}
+\definecolor{otlmString}{HTML}{BA2121}
+\definecolor{otlmComment}{HTML}{3D7B7B}
+\definecolor{otlmNumber}{HTML}{666666}
+\lstdefinestyle{otlminted}{
+  basicstyle=\ttfamily, columns=fullflexible, keepspaces=true,
+  keywordstyle=\color{otlmKeyword}\bfseries, keywordstyle={[2]\color{otlmKeywordB}},
+  stringstyle=\color{otlmString}, commentstyle=\color{otlmComment}\itshape,
+  showstringspaces=false, tabsize=4, extendedchars=true,
+  aboveskip=\medskipamount, belowskip=\medskipamount,
+  numbers=none, frame=none, breaklines=false,
+}
+
+% Straight quotes need a font encoding that has them (T1, TU); plain OT1 documents keep curly ones.
+\AtBeginDocument{\begingroup\def\x{OT1}\expandafter\endgroup\ifx\x\cf@encoding\else\setminted{upquote}\setmintedinline{upquote}\fi}
+
+% Languages listings lacks.
+\lstdefinelanguage{otljavascript}{
+  morekeywords={break,case,catch,class,const,continue,debugger,default,delete,do,else,export,extends,finally,for,function,if,import,in,instanceof,let,new,return,super,switch,this,throw,try,typeof,var,void,while,with,yield,async,await,of,static,get,set},
+  morekeywords=[2]{true,false,null,undefined,NaN,Infinity},
+  sensitive=true, morecomment=[l]{//}, morecomment=[s]{/*}{*/},
+  morestring=[b]', morestring=[b]", morestring=[b]`}
+\lstdefinelanguage{otltypescript}[]{otljavascript}{
+  morekeywords={interface,type,enum,implements,private,public,protected,readonly,namespace,declare,abstract,as,keyof,never,unknown,any,number,string,boolean}}
+\lstdefinelanguage{otljson}{morestring=[b]", morekeywords=[2]{true,false,null}, sensitive=true}
+\lstdefinelanguage{otlyaml}{morecomment=[l]{\#}, morestring=[b]', morestring=[b]", morekeywords=[2]{true,false,null,yes,no}, sensitive=false}
+\lstdefinelanguage{otlrust}{
+  morekeywords={as,break,const,continue,crate,else,enum,extern,fn,for,if,impl,in,let,loop,match,mod,move,mut,pub,ref,return,self,Self,static,struct,super,trait,type,unsafe,use,where,while,async,await,dyn},
+  morekeywords=[2]{true,false,Some,None,Ok,Err},
+  sensitive=true, morecomment=[l]{//}, morecomment=[s]{/*}{*/}, morestring=[b]"}
+\lstdefinelanguage{otlgo}{
+  morekeywords={break,case,chan,const,continue,default,defer,else,fallthrough,for,func,go,goto,if,import,interface,map,package,range,return,select,struct,switch,type,var},
+  morekeywords=[2]{true,false,nil,iota},
+  sensitive=true, morecomment=[l]{//}, morecomment=[s]{/*}{*/}, morestring=[b]", morestring=[b]`}
+\lstdefinelanguage{otljulia}{
+  morekeywords={abstract,baremodule,begin,break,catch,const,continue,do,else,elseif,end,export,finally,for,function,global,if,import,let,local,macro,module,mutable,quote,return,struct,try,using,while},
+  morekeywords=[2]{true,false,nothing,missing},
+  sensitive=true, morecomment=[l]{\#}, morecomment=[s]{\#=}{=\#}, morestring=[b]"}
+\lstdefinelanguage{otlkotlin}[]{Java}{morekeywords={fun,val,var,when,object,companion,data,sealed,override,open,internal,suspend,is,in,out}}
+\lstdefinelanguage{otlswift}{
+  morekeywords={class,deinit,enum,extension,func,import,init,let,protocol,static,struct,subscript,typealias,var,break,case,continue,default,do,else,for,if,in,return,switch,where,while,guard,throw,throws,try,catch,self,Self},
+  morekeywords=[2]{true,false,nil}, sensitive=true, morecomment=[l]{//}, morecomment=[s]{/*}{*/}, morestring=[b]"}
+\lstdefinelanguage{otlcss}{morecomment=[s]{/*}{*/}, morestring=[b]", morestring=[b]', sensitive=false}
+
+\ExplSyntaxOn
+\prop_const_from_keyval:Nn \c__otlm_lang_prop
+  {
+    python = Python, python3 = Python, py = Python, py3 = Python, pycon = Python, ipython = Python,
+    c = C, cpp = {C++}, {c++} = {C++}, cxx = {C++}, cuda = {C++}, arduino = {C++}, objectivec = {[Objective]C},
+    csharp = {[Sharp]C}, cs = {[Sharp]C},
+    java = Java, kotlin = otlkotlin, swift = otlswift, scala = Scala, groovy = Java,
+    js = otljavascript, javascript = otljavascript, jsx = otljavascript, node = otljavascript,
+    ts = otltypescript, typescript = otltypescript, tsx = otltypescript,
+    json = otljson, yaml = otlyaml, yml = otlyaml,
+    rust = otlrust, rs = otlrust, go = otlgo, golang = otlgo, julia = otljulia, jl = otljulia,
+    bash = bash, sh = bash, shell = bash, zsh = bash, console = bash, shellsession = bash, ksh = ksh,
+    html = HTML, xml = XML, css = otlcss,
+    latex = {[LaTeX]TeX}, tex = {[LaTeX]TeX}, context = {[ConTeXt]TeX},
+    matlab = Matlab, octave = Octave, r = R, sql = SQL, mysql = SQL, postgresql = SQL,
+    ruby = Ruby, rb = Ruby, perl = Perl, php = PHP, haskell = Haskell, hs = Haskell,
+    lisp = Lisp, {common-lisp} = Lisp, elisp = Lisp, scheme = Lisp, clojure = Lisp,
+    fortran = {[95]Fortran}, f90 = {[95]Fortran}, lua = {[5.3]Lua}, make = make, makefile = make,
+    ocaml = {[Objective]Caml}, erlang = erlang, prolog = Prolog, tcl = tcl, vhdl = VHDL, verilog = Verilog,
+    gnuplot = Gnuplot, mathematica = Mathematica, assembly = {[x86masm]Assembler}, nasm = {[x86masm]Assembler},
+  }
+
+\cs_generate_variant:Nn \prop_get:NnNT { NV }
+\tl_new:N \l__otlm_opts_tl
+\tl_new:N \g__otlm_global_tl
+\tl_new:N \g__otlm_inline_tl
+
+\keys_define:nn { otl/minted }
+  {
+    linenos .code:n =
+      { \str_if_eq:nnTF {#1} {false}
+          { \tl_put_right:Nn \l__otlm_opts_tl { , numbers = none } }
+          { \tl_put_right:Nn \l__otlm_opts_tl { , numbers = left , numberstyle = \tiny\color{gray} , numbersep = 8pt } } },
+    linenos .default:n = true,
+    frame .code:n =
+      { \str_case:nn {#1}
+          {
+            {lines}      { \tl_put_right:Nn \l__otlm_opts_tl { , frame = lines } }
+            {single}     { \tl_put_right:Nn \l__otlm_opts_tl { , frame = single } }
+            {leftline}   { \tl_put_right:Nn \l__otlm_opts_tl { , frame = l } }
+            {topline}    { \tl_put_right:Nn \l__otlm_opts_tl { , frame = t } }
+            {bottomline} { \tl_put_right:Nn \l__otlm_opts_tl { , frame = b } }
+            {none}       { \tl_put_right:Nn \l__otlm_opts_tl { , frame = none } }
+          } },
+    bgcolor .code:n = { \tl_put_right:Nn \l__otlm_opts_tl { , backgroundcolor = \color{#1} } },
+    fontsize .code:n = { \tl_put_right:Nn \l__otlm_opts_tl { , basicstyle = \ttfamily #1 } },
+    breaklines .code:n = { \tl_put_right:Nn \l__otlm_opts_tl { , breaklines = #1 } },
+    breaklines .default:n = true,
+    mathescape .code:n = { \tl_put_right:Nn \l__otlm_opts_tl { , mathescape = #1 } },
+    mathescape .default:n = true,
+    showspaces .code:n = { \tl_put_right:Nn \l__otlm_opts_tl { , showspaces = #1 } },
+    showspaces .default:n = true,
+    upquote .code:n = { \tl_put_right:Nn \l__otlm_opts_tl { , upquote = #1 } },
+    upquote .default:n = true,
+    escapeinside .code:n = { \__otlm_escape:nn #1 },
+    autogobble .code:n = { \IfPackageLoadedT { lstautogobble } { \tl_put_right:Nn \l__otlm_opts_tl { , autogobble = true } } },
+    tabsize .code:n = { \tl_put_right:Nn \l__otlm_opts_tl { , tabsize = #1 } },
+    firstline .code:n = { \tl_put_right:Nn \l__otlm_opts_tl { , firstline = #1 } },
+    lastline .code:n = { \tl_put_right:Nn \l__otlm_opts_tl { , lastline = #1 } },
+    firstnumber .code:n = { \tl_put_right:Nn \l__otlm_opts_tl { , firstnumber = #1 } },
+    gobble .code:n = { \tl_put_right:Nn \l__otlm_opts_tl { , gobble = #1 } },
+    numbersep .code:n = { \tl_put_right:Nn \l__otlm_opts_tl { , numbersep = #1 } },
+    xleftmargin .code:n = { \tl_put_right:Nn \l__otlm_opts_tl { , xleftmargin = #1 } },
+    xrightmargin .code:n = { \tl_put_right:Nn \l__otlm_opts_tl { , xrightmargin = #1 } },
+    framesep .code:n = { \tl_put_right:Nn \l__otlm_opts_tl { , framesep = #1 } },
+    rulecolor .code:n = { \tl_put_right:Nn \l__otlm_opts_tl { , rulecolor = \color{#1} } },
+    unknown .code:n = { },
+  }
+\cs_new_protected:Npn \__otlm_escape:nn #1#2 { \tl_put_right:Nn \l__otlm_opts_tl { , escapeinside = {#1}{#2} } }
+
+% All listings options for one piece of code: style, language, then global and local minted options.
+\cs_new_protected:Npn \__otlm_build:nnN #1#2#3
+  {
+    \tl_set:Nn \l__otlm_opts_tl { style = otlminted }
+    \str_set:Nx \l_tmpa_str { \str_lowercase:n {#1} }
+    \prop_get:NVNT \c__otlm_lang_prop \l_tmpa_str \l_tmpa_tl
+      { \tl_put_right:Nx \l__otlm_opts_tl { , language = { \exp_not:V \l_tmpa_tl } } }
+    \exp_args:NnV \keys_set:nn { otl/minted } #3
+    \keys_set:nn { otl/minted } {#2}
+  }
+\cs_new_protected:Npn \otlm_set:nn #1#2
+  { \__otlm_build:nnN {#1} {#2} \g__otlm_global_tl \exp_args:NV \lstset \l__otlm_opts_tl }
+\cs_new_protected:Npn \otlm_inline:nn #1#2
+  {
+    \__otlm_build:nnN {#1} {#2} \g__otlm_inline_tl
+    \use:x { \exp_not:N \lstinline [ \exp_not:V \l__otlm_opts_tl ] }
+  }
+
+\NewDocumentCommand \setminted { o m } { \tl_gput_right:Nn \g__otlm_global_tl { , #2 } }
+\NewDocumentCommand \setmintedinline { o m } { \tl_gput_right:Nn \g__otlm_inline_tl { , #2 } }
+\NewDocumentCommand \usemintedstyle { o m } { }
+\NewDocumentCommand \mintinline { O{} m } { \otlm_inline:nn {#2} {#1} }
+\NewDocumentCommand \mint { O{} m v } { \otlm_display:nnn {#2} {#1} {#3} }
+\int_new:N \g__otlm_mint_int
+\iow_new:N \g__otlm_iow
+\str_new:N \l__otlm_file_str
+% \mint|code|: write the code to a scratch file and typeset it as a one-line listing.
+\cs_new_protected:Npn \otlm_display:nnn #1#2#3
+  {
+    \int_gincr:N \g__otlm_mint_int
+    \str_set:Nx \l__otlm_file_str { \c_sys_jobname_str -mint- \int_use:N \g__otlm_mint_int .tmp }
+    \iow_open:NV \g__otlm_iow \l__otlm_file_str
+    \iow_now:Nn \g__otlm_iow {#3}
+    \iow_close:N \g__otlm_iow
+    \use:x { \exp_not:N \otlm_file:nnn { \exp_not:n {#1} } { \exp_not:n {#2} } { \l__otlm_file_str } }
+  }
+\cs_new_protected:Npn \otlm_file:nnn #1#2#3
+  {
+    \__otlm_build:nnN {#1} {#2} \g__otlm_global_tl
+    \use:x { \exp_not:N \lstinputlisting [ \exp_not:V \l__otlm_opts_tl ] } {#3}
+  }
+\NewDocumentCommand \inputminted { O{} m m } { \otlm_file:nnn {#2} {#1} {#3} }
+\lstnewenvironment {minted} [2] [] { \otlm_set:nn {#2} {#1} } { }
+
+\cs_new_protected:Npn \__otlm_newenv:nnn #1#2#3
+  { \lstnewenvironment {#1} [1] [] { \otlm_set:nn {#2} { #3 , ##1 } } { } }
+\NewDocumentCommand \newminted { o m m }
+  { \IfValueTF {#1} { \__otlm_newenv:nnn {#1} } { \__otlm_newenv:nnn {#2code} } {#2} {#3} }
+\NewDocumentCommand \newmint { o m m }
+  { \exp_args:Nc \NewDocumentCommand { \IfValueTF {#1} {#1} {#2} } { O{} } { \par\noindent \otlm_inline:nn {#2} { #3 , ##1 } } }
+\NewDocumentCommand \newmintinline { o m m }
+  { \exp_args:Nc \NewDocumentCommand { \IfValueTF {#1} {#1} {#2inline} } { O{} } { \otlm_inline:nn {#2} { #3 , ##1 } } }
+\NewDocumentCommand \newmintedfile { o m m }
+  {
+    \exp_args:Nc \NewDocumentCommand { \IfValueTF {#1} {#1} {#2file} } { O{} m }
+      { \otlm_file:nnn {#2} { #3 , ##1 } {##2} }
+  }
+\ExplSyntaxOff
+
+% The "listing" float and \listoflistings, as in minted.
+\RequirePackage{float}
+\providecommand\listingscaption{Listing}
+\providecommand\listoflistingscaption{List of Listings}
+\newfloat{listing}{tbp}{lom}
+\floatname{listing}{\listingscaption}
+\providecommand\listoflistings{\listof{listing}{\listoflistingscaption}}
+\endinput

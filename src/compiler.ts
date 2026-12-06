@@ -4,6 +4,7 @@ import { BusyTexRunner, type CompileResult, type FileInput } from 'texlyre-busyt
 import type { Engine, FileContent } from './store';
 import { settings } from './store';
 import { substituteFonts, type FontSubstitution } from './fontsubst';
+import MINTED_STY from './tex/minted.sty?raw';
 
 const BASE = `${import.meta.env.BASE_URL}core/busytex`.replace(/\/\//g, '/');
 const PKG = (n: string) => `${BASE}/texlive-${n}.js`;
@@ -185,6 +186,10 @@ async function doCompile(req: CompileRequest, onStatus: Status): Promise<Compile
     for (const f of files) if (f.path in changed) f.content = changed[f.path];
     fontSubs = subs;
   }
+  // minted needs Python through shell escape; stand in with a listings-based minted.sty.
+  const MINTED_RE = /\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{[^}]*\bminted\b[^}]*\}|\\tcbuselibrary\s*\{[^}]*\bminted\b/;
+  const mintedShim = !files.some((f) => f.path.split('/').pop() === 'minted.sty') && files.some((f) => typeof f.content === 'string' && /\.(tex|sty|cls)$/.test(f.path) && MINTED_RE.test(f.content));
+  if (mintedShim) files.push({ path: 'minted.sty', content: MINTED_STY });
   // Read by the patched busytex pipeline (scripts/patch-busytex.mjs): restores --halt-on-error.
   if (settings.get().stopOnFirstError) files.push({ path: '.otl-halt-on-error', content: '' });
   const extra = Object.entries(req.extraFiles || {}).filter(([p]) => !(p in req.files)).map(([path, content]) => ({ path, content }));
@@ -276,6 +281,7 @@ async function doCompile(req: CompileRequest, onStatus: Status): Promise<Compile
   const mainLog = texLogs.length ? texLogs[texLogs.length - 1].log : res.log;
   const fullLog = mainLog || res.log || '';
   const diagnostics = parseLog(fullLog, req.mainFile);
+  if (mintedShim) diagnostics.push({ severity: 'info', message: 'minted needs Python (shell escape), which the browser cannot run; its code blocks are typeset with listings instead.', context: 'Highlighting is simpler than Pygments. Add your own minted.sty to the project to override.' });
   const seenSub = new Set<string>();
   for (const s of fontSubs) if (!seenSub.has(s.from)) {
     seenSub.add(s.from);
