@@ -28,7 +28,8 @@ export interface CompileOutput {
   passes?: number;
 }
 
-type Status = (msg: string, percent?: number) => void;
+/** percent/loaded/total are set while TeX Live is downloading. */
+export type Status = (msg: string, percent?: number, loaded?: number, total?: number) => void;
 
 let runner: BusyTexRunner | null = null;
 let initPromise: Promise<void> | null = null;
@@ -75,21 +76,37 @@ async function ensureServiceWorker() {
   }
 }
 
-export async function initEngine(onStatus: Status = () => {}): Promise<void> {
+// Everyone waiting for the engine hears its download progress, including a compile that starts
+// while a background warm-up (started from the dashboard) is already downloading.
+const listeners = new Set<Status>();
+let lastProgress: Parameters<Status> | null = null;
+const emit: Status = (...a) => { lastProgress = a; for (const l of listeners) l(...a); };
+
+export async function initEngine(onStatus?: Status): Promise<void> {
+  if (onStatus && !engineReady()) {
+    listeners.add(onStatus);
+    if (lastProgress) onStatus(...lastProgress);
+  }
+  try { await startEngine(); } finally { if (onStatus) listeners.delete(onStatus); }
+}
+
+async function startEngine(): Promise<void> {
   if (initPromise) return initPromise;
   await ensureServiceWorker();
   if (initPromise) return initPromise;
+  const onStatus = emit;
   const cfg = packageConfig();
   runner = new BusyTexRunner({
     busytexBasePath: BASE,
     preloadDataPackages: cfg.preload,
     catalogDataPackages: cfg.catalog,
-    onDownloadProgress: (p) => onStatus(`Downloading TeX Live… ${p.percent.toFixed(0)}%`, p.percent),
+    onDownloadProgress: (p) => onStatus(`Downloading TeX Live… ${p.percent.toFixed(0)}%`, p.percent, p.loaded, p.total),
   });
   onStatus('Starting TeX engine (first run downloads ~130 MB, then works offline)…');
-  initPromise = runner.initialize(true).catch((e) => {
+  initPromise = runner.initialize(true).then(() => { lastProgress = null; }, (e) => {
     initPromise = null;
     runner = null;
+    lastProgress = null;
     throw e;
   });
   return initPromise;
@@ -99,6 +116,7 @@ export function resetEngine() {
   runner?.terminate();
   runner = null;
   initPromise = null;
+  lastProgress = null;
 }
 
 export interface CompileRequest {

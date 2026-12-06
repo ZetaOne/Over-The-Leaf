@@ -67,8 +67,11 @@ const baseTheme = EditorView.theme({
   '&': { height: '100%', backgroundColor: 'var(--bg)', color: 'var(--fg)' },
   '.cm-content': { caretColor: 'var(--cursor)' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--cursor)', borderLeftWidth: '2px' },
-  '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': { backgroundColor: 'var(--sel) !important' },
-  '.cm-activeLine': { backgroundColor: 'var(--line)' },
+  // Selection: a translucent wash of the theme's accent, strong enough to see on any theme.
+  '.cm-selectionBackground, .cm-content ::selection': { backgroundColor: 'color-mix(in srgb, var(--accent) 26%, transparent) !important' },
+  '&.cm-focused .cm-selectionBackground, &.cm-focused .cm-content ::selection': { backgroundColor: 'color-mix(in srgb, var(--accent) 40%, transparent) !important' },
+  // The active line sits above the selection layer, so it must be see-through or it hides the selection.
+  '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--fg) 5%, transparent)' },
   '.cm-gutters': { backgroundColor: 'var(--bg-2)', color: 'var(--fg-2)', borderRight: '1px solid var(--border)' },
   '.cm-activeLineGutter': { backgroundColor: 'var(--bg-3)' },
   '.cm-panels': { backgroundColor: 'var(--bg-2)', color: 'var(--fg)' },

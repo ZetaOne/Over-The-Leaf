@@ -301,3 +301,14 @@ kbd { background: var(--bg-3); border: 1px solid var(--border); border-radius: 4
 .change-text.del { color: #e5534b; text-decoration: line-through; }
 .track-status { cursor: pointer; color: var(--accent); }
 .cm-visual .cm-content { font-variant-ligatures: common-ligatures; }
+
+/* ---------- TeX Live download bar (top bar) ---------- */
+.dl-progress { display: inline-flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--fg-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dl-track { position: relative; width: 140px; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--fg-2) 18%, transparent); overflow: hidden; }
+.dl-fill { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 3px; background: var(--accent); transition: width .25s ease; }
+.dl-progress.indeterminate .dl-fill { width: 35%; animation: dl-slide 1.1s ease-in-out infinite; }
+@keyframes dl-slide { from { left: -35%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .dl-progress.indeterminate .dl-fill { animation: none; width: 100%; opacity: .5; } }
+
+/* Text selection everywhere in the UI (inputs, dialogs, logs) */
+::selection { background: color-mix(in srgb, var(--accent) 38%, transparent); }

@@ -286,7 +286,13 @@ export class App {
         extraFiles = (await store.loadTexPackages(project.texPackages)).files;
       }
       const out = await runCompile({ files: this.fileRecord(), mainFile: project.mainFile, engine: project.engine, draft: settings.get().draftMode, cacheKey: project.id, extraFiles },
-        (msg, pct) => { this.setStatus(msg); if (pct !== undefined) this.updateProgress(pct); });
+        (msg, pct, loaded, total) => {
+          const startup = pct !== undefined || /^Starting TeX engine/.test(msg);
+          this.setStatus(startup ? 'One-time download of TeX Live; later runs work offline' : msg);
+          if (pct !== undefined) { this.updateProgress(pct); this.showDownload(pct, loaded, total); }
+          else if (/^Starting TeX engine|fetching the/.test(msg)) this.showDownload();
+          else if (/^Compiling/.test(msg)) this.hideDownload();
+        });
       if (this.project !== project) return;
       this.lastCompile = out;
       const errors = out.diagnostics.filter((d) => d.severity === 'error').length;
@@ -311,6 +317,7 @@ export class App {
       this.setStatus('Engine error: ' + (e instanceof Error ? e.message : String(e)));
       this.renderPdfEmpty('engine-error', e instanceof Error ? e.message : String(e));
     } finally {
+      this.hideDownload();
       this.compiling = false;
       this.compileBtn.disabled = false;
       this.compileBtn.textContent = 'Recompile';
@@ -706,6 +713,7 @@ export class App {
       h('span', { class: 'vsep' }),
       this.topInfo,
       h('span', { class: 'compile-group' }, this.compileBtn, engineBtn),
+      this.dlEl = h('span', { class: 'dl-progress hidden' }, h('span', { class: 'dl-track' }, h('span', { class: 'dl-fill' })), h('span', { class: 'dl-text' })),
       this.statusEl,
       h('span', { class: 'grow' }),
       this.presenceEl,
@@ -744,6 +752,37 @@ export class App {
   }
 
   setStatus(msg: string) { if (this.statusEl) { this.statusEl.textContent = msg; this.statusEl.title = msg; } }
+
+  // ---------- small TeX Live download bar in the top bar ----------
+  private dlEl!: HTMLElement;
+  private dlStart: { t: number; loaded: number } | null = null;
+  /** Show download progress; without a percentage the bar just pulses (starting up, unpacking). */
+  private showDownload(pct?: number, loaded?: number, total?: number) {
+    if (!this.dlEl) return;
+    const fill = this.dlEl.querySelector('.dl-fill') as HTMLElement, text = this.dlEl.querySelector('.dl-text') as HTMLElement;
+    this.dlEl.classList.remove('hidden');
+    const busy = pct === undefined || pct >= 100;
+    this.dlEl.classList.toggle('indeterminate', busy);
+    if (busy) {
+      fill.style.width = '';
+      text.textContent = pct === undefined ? 'Starting TeX…' : 'Unpacking TeX…';
+      this.dlEl.title = 'Preparing the TeX engine. This happens once; later runs work offline.';
+      this.dlStart = null;
+      return;
+    }
+    fill.style.width = `${Math.max(2, pct)}%`;
+    const mb = (b: number) => (b / 1048576).toFixed(0);
+    let eta = '';
+    if (loaded !== undefined) {
+      const now = performance.now();
+      if (!this.dlStart || loaded < this.dlStart.loaded) this.dlStart = { t: now, loaded };
+      const dt = (now - this.dlStart.t) / 1000, rate = (loaded - this.dlStart.loaded) / Math.max(dt, 0.001);
+      if (dt > 2 && rate > 0 && total) { const left = (total - loaded) / rate; eta = left < 60 ? ` · ${Math.ceil(left)} s left` : ` · ${Math.ceil(left / 60)} min left`; }
+    }
+    text.textContent = `${pct.toFixed(0)}%` + (loaded !== undefined && total ? ` · ${mb(loaded)}/${mb(total)} MB` : '') + eta;
+    this.dlEl.title = 'Downloading TeX Live (once; cached in this browser for offline use)';
+  }
+  private hideDownload() { this.dlEl?.classList.add('hidden'); this.dlStart = null; }
 
   private progressBar: HTMLElement | null = null;
   private updateProgress(pct: number) { if (this.progressBar) (this.progressBar.firstChild as HTMLElement).style.width = `${pct}%`; }
