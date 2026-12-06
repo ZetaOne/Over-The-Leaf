@@ -6,10 +6,12 @@ import { loadFonts, withAccessModel, withPackageRegistry } from '@myriaddreamin/
 import { MemoryAccessModel } from '@myriaddreamin/typst.ts/fs/memory';
 import { FetchPackageRegistry } from '@myriaddreamin/typst.ts/fs/package';
 import wasmUrl from '@myriaddreamin/typst-ts-web-compiler/wasm?url';
+import { instrument, POSITIONS, POSITIONS_SELECTOR } from './typst-sync';
 
-export interface TypstJob { id: number; files: Record<string, string | Uint8Array>; mainFile: string; fontBase: string }
+/** sync: compile an instrumented copy and return marker positions instead of a PDF (see typst-sync.ts). */
+export interface TypstJob { id: number; files: Record<string, string | Uint8Array>; mainFile: string; fontBase: string; sync?: boolean }
 export interface TypstDiag { severity: string; path: string; range: string; message: string; package?: string }
-export interface TypstResult { id: number; pdf?: Uint8Array; diagnostics: TypstDiag[]; error?: string; ms: number }
+export interface TypstResult { id: number; pdf?: Uint8Array; diagnostics: TypstDiag[]; error?: string; ms: number; points?: unknown }
 
 let compiler: TypstCompiler | null = null;
 let ready: Promise<void> | null = null;
@@ -45,11 +47,23 @@ self.onmessage = async (ev: MessageEvent<TypstJob>) => {
       if (path.startsWith('.overtheleaf/') || path.startsWith('.git/')) continue;
       const abs = '/' + path;
       next.add(abs);
-      if (typeof content === 'string') c.addSource(abs, content);
+      if (typeof content === 'string') c.addSource(abs, job.sync && path.endsWith('.typ') ? instrument(content, path) + (path === job.mainFile ? POSITIONS : '') : content);
       else c.mapShadow(abs, content);
     }
     for (const p of shadowed) if (!next.has(p)) c.unmapShadow(p);
     shadowed = next;
+    if (job.sync) {
+      // Compile and query the same snapshot (compiler.query alone would query an uncompiled one).
+      type World = { compile(o: object): Promise<{ diagnostics?: TypstDiag[] } | undefined>; query(o: object): Promise<unknown> };
+      const points = await (c as unknown as { runWithWorld(o: object, cb: (w: World) => Promise<unknown>): Promise<unknown> })
+        .runWithWorld({ mainFilePath: '/' + job.mainFile }, async (w) => {
+          const errs = ((await w.compile({ diagnostics: 'full' }))?.diagnostics || []).filter((d) => /error/i.test(d.severity));
+          if (errs.length) throw new Error('instrumented copy did not compile: ' + errs.map((d) => `${d.path}:${d.range} ${d.message}`).slice(0, 2).join('; '));
+          return w.query({ selector: POSITIONS_SELECTOR, field: 'value' });
+        });
+      (self as unknown as Worker).postMessage({ id: job.id, diagnostics: [], points, ms: performance.now() - t0 } satisfies TypstResult);
+      return;
+    }
     const res = await c.compile({ mainFilePath: '/' + job.mainFile, format: 1 /* pdf */, diagnostics: 'full' });
     const out: TypstResult = { id: job.id, pdf: res.result, diagnostics: (res.diagnostics || []) as TypstDiag[], ms: performance.now() - t0 };
     (self as unknown as Worker).postMessage(out, out.pdf ? [out.pdf.buffer] : []);

@@ -197,6 +197,24 @@ export class PdfView {
     return items.filter((i) => Math.abs(i.y - best.y) < best.h * 0.6).sort((a, b) => a.x - b.x).map((i) => i.str).join(' ');
   }
 
+  /** The text line that starts at (or nearest after) a point, as one rectangle: snaps a Typst
+   *  sync marker (which sits at the start of a source line) onto the text it belongs to. */
+  async lineRect(pageNo: number, x: number, y: number): Promise<{ page: number; x: number; y: number; w: number; h: number } | null> {
+    const items = await this.items(pageNo);
+    if (!items.length) return null;
+    const dist = (i: (typeof items)[number]) => {
+      const dy = y < i.y - 3 ? i.y - y : y > i.y + i.h + 3 ? y - i.y - i.h : 0; // marker within the item's line box?
+      const dx = i.x + i.w < x - 2 ? x - i.x - i.w + 50 : Math.max(0, i.x - x); // prefer text starting at/after the marker
+      return dy * 6 + dx;
+    };
+    const best = items.reduce((a, b) => (dist(b) < dist(a) ? b : a));
+    if (dist(best) > 400) return null;
+    const line = items.filter((i) => Math.abs(i.y - best.y) < best.h * 0.6 && i.x + i.w >= best.x - 1);
+    const x0 = Math.min(...line.map((i) => i.x)), x1 = Math.max(...line.map((i) => i.x + i.w));
+    const y0 = Math.min(...line.map((i) => i.y)), y1 = Math.max(...line.map((i) => i.y + i.h));
+    return { page: pageNo, x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
+
   /** Find a phrase in the PDF text; returns the matching item's rectangle. */
   async findText(phrase: string): Promise<{ page: number; x: number; y: number; w: number; h: number } | null> {
     const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();

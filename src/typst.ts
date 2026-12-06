@@ -3,6 +3,7 @@
 import type { CompileOutput, Diagnostic } from './compiler';
 import type { FileContent } from './store';
 import type { TypstJob, TypstResult } from './typst-worker';
+import { parsePoints, type SyncPoint } from './typst-sync';
 
 let worker: Worker | null = null;
 let seq = 0;
@@ -48,3 +49,15 @@ export async function compileTypst(files: Record<string, FileContent>, mainFile:
 }
 
 export const isTypstProject = (engine: string, mainFile: string) => engine === 'typst' || mainFile.endsWith('.typ');
+
+/** Where every markup line of the sources lands in the PDF (for exact PDF ↔ source jumps). Empty if the
+ *  instrumented copy doesn't compile, in which case callers fall back to matching text. */
+export async function typstSyncPoints(files: Record<string, FileContent>, mainFile: string): Promise<SyncPoint[]> {
+  const id = ++seq;
+  const plain: Record<string, string | Uint8Array> = {};
+  for (const [p, c] of Object.entries(files)) plain[p] = c as string | Uint8Array;
+  const job: TypstJob = { id, files: plain, mainFile, sync: true, fontBase: new URL(`${import.meta.env.BASE_URL}typst-fonts/`, location.href).href };
+  const res = await new Promise<TypstResult>((resolve) => { pending.set(id, resolve); getWorker().postMessage(job); });
+  if (res.error) { console.debug('[typst-sync] falling back to text matching:', res.error); return []; }
+  try { return parsePoints(typeof res.points === 'string' ? JSON.parse(res.points) : res.points); } catch { return []; }
+}

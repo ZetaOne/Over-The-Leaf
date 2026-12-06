@@ -1,5 +1,6 @@
 // Application core: project state, file operations (one code path for edits coming
 // from the editor, agents, the local folder or collaborators), compile, and the workspace UI.
+import { forwardPoint, inversePoint } from './typst-sync';
 import * as store from './store';
 import { settings, isTextPath, type Project, type FileContent } from './store';
 import { Editor } from './editor';
@@ -295,11 +296,28 @@ export class App {
     this.editor.setDiagnostics(ds);
   }
 
+  /** Marker positions for Typst PDF ↔ source jumps (an instrumented compile, a few ms to ~100 ms). */
+  private typstPointsCache: { key: string; points: Promise<import('./typst-sync').SyncPoint[]> } | null = null;
+  private async typstPoints() {
+    if (!this.project) return [];
+    const files = this.fileRecord();
+    // Reuse the positions until a .typ source changes (a long deck takes a second or two to instrument).
+    const key = this.project.mainFile + '\0' + Object.entries(files).filter(([p, c]) => p.endsWith('.typ') && typeof c === 'string').map(([p, c]) => `${p}\0${c}`).join('\0');
+    if (this.typstPointsCache?.key !== key) {
+      const { typstSyncPoints } = await import('./typst');
+      this.typstPointsCache = { key, points: typstSyncPoints(files, this.project.mainFile) };
+    }
+    return this.typstPointsCache.points;
+  }
+
   private get isTypst() { return !!this.project && (this.project.engine === 'typst' || this.project.mainFile.endsWith('.typ')); }
 
   async syncToPdf() {
     if (this.isTypst && this.current) {
-      // Typst has no SyncTeX: look for the words of the cursor line in the PDF text.
+      // Typst has no SyncTeX: ask an instrumented compile where this line landed (typst-sync.ts)…
+      const pt = forwardPoint(await this.typstPoints(), this.current, this.editor.cursorLine());
+      if (pt) return this.pdf.highlight([(await this.pdf.lineRect(pt.page, pt.x, pt.y)) ?? { page: pt.page, x: pt.x, y: pt.y - 1, w: 220, h: 12 }]);
+      // …or, if that compile fails, look for the words of the cursor line in the PDF text.
       const line = this.editor.lineText(this.editor.cursorLine());
       const plain = line.replace(/\$[^$]*\$/g, ' ').replace(/#[a-zA-Z.-]+(\([^)]*\))?/g, ' ').replace(/[*_=`@<>\[\]{}\\]/g, ' ').replace(/\s+/g, ' ').trim();
       const words = plain.split(' ');
@@ -319,7 +337,9 @@ export class App {
 
   private async inverseSearch(page: number, x: number, y: number) {
     if (this.isTypst) {
-      // Find the clicked PDF line's text in the Typst sources.
+      const pt = inversePoint(await this.typstPoints(), page, x, y);
+      if (pt && this.files.has(pt.file)) return this.openFile(pt.file, pt.line);
+      // Fallback: find the clicked PDF line's text in the Typst sources.
       const text = (await this.pdf.textAt(page, x, y)).replace(/\s+/g, ' ').trim();
       const words = text.split(' ').filter((w) => w.length > 1);
       const typ = [...this.files.entries()].filter(([p, c]) => p.endsWith('.typ') && typeof c === 'string') as [string, string][];
