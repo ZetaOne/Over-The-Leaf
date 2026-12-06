@@ -262,7 +262,7 @@ export class App {
       this.lastCompile = out;
       const errors = out.diagnostics.filter((d) => d.severity === 'error').length;
       const warnings = out.diagnostics.filter((d) => d.severity === 'warning').length;
-      if (out.pdf) {
+      if (out.pdf?.byteLength) {
         this.pdfEmpty.classList.add('hidden');
         await this.pdf.load(out.pdf);
         this.synctex = out.synctex ? await SyncTex.fromGzip(out.synctex) : null;
