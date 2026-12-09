@@ -76,6 +76,7 @@ async function showDashboard() {
           ['🤖', 'Agent-drivable', 'MCP bridge for Claude Code and local agents.'],
           ['🕘', 'History & review', 'Versions with diffs; line comments.'],
           ['🎨', `${THEMES.length} themes`, 'Vim/Emacs keys; dark PDF mode.']].map(([i, t, d]) => h('span', { class: 'pill', title: d }, `${i} ${t}`))),
+      h('p', { class: 'dash-credits' }, 'Over-The-Leaf · by JKG and Claude · ', h('a', { href: 'https://github.com/ZetaOne/Over-The-Leaf', target: '_blank', rel: 'noopener' }, 'source (AGPL-3.0)')),
     )),
   );
   // Start fetching the engine in the background so the first compile is quick.

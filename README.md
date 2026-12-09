@@ -8,6 +8,8 @@
   unless you push to GitHub or start a live session.
 </p>
 
+<p align="center"><sub>By <b>JKG</b> and <b>Claude</b></sub></p>
+
 <p align="center">
   <a href="https://zetaone.github.io/Over-The-Leaf/"><b>▶ Open the app</b></a> ·
   <a href="#using-it">Using it</a> ·
@@ -538,8 +540,13 @@ docs/media/      screenshots and GIFs in this README
 - Typst: the bundled compiler is Typst 0.15.1. Universe templates that need a newer Typst are offered in their newest compatible version or hidden.
 - A desktop wrapper (Tauri) would remove the need for the OAuth proxy and allow larger local TeX trees.
 
+## Authors
+
+**JKG** and **Claude**.
+
 ## License
 
+Copyright © 2026 JKG and Claude.
 AGPL-3.0-or-later, matching texlyre-busytex, which it builds on. Template class files in
 `public/template-assets/` keep their own licenses (see the README there).
 Inspired by Overleaf, TeXlyre, Aldine, ColTex, TexLite and Scribe.
