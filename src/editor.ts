@@ -410,7 +410,7 @@ export class Editor {
     if (changed.includes('keymap')) effects.push(this.comp.keymap.reconfigure(this.keymapFor(s)));
     if (changed.includes('lineWrap')) effects.push(this.comp.wrap.reconfigure(s.lineWrap ? EditorView.lineWrapping : []));
     if (changed.includes('fontSize') || changed.includes('fontFamily')) effects.push(this.comp.font.reconfigure(fontTheme(s)));
-    if (changed.includes('spellcheck')) effects.push(this.comp.spell.reconfigure(EditorView.contentAttributes.of({ spellcheck: String(s.spellcheck) })));
+    if (changed.includes('spellcheck')) effects.push(this.comp.spell.reconfigure(EditorView.contentAttributes.of({ spellcheck: String(s.spellcheck), autocorrect: 'off', autocapitalize: 'off' })));
     if (changed.includes('autocomplete') || changed.includes('autoFormat')) effects.push(this.comp.ac.reconfigure(this.acFor(s)));
     if (changed.some((k) => k === 'autoFormat' || k === 'selectionBar' || k === 'mathPreview' || k === 'refCards')) effects.push(this.comp.assist.reconfigure(this.assistFor(s)));
     if (changed.includes('closeBrackets')) effects.push(this.comp.brackets.reconfigure(s.closeBrackets ? closeBrackets() : []));
@@ -596,7 +596,7 @@ export class Editor {
     try {
       const { formatTypst } = await import('./typst-format');
       const after = await formatTypst(before);
-      if (this.path === path && this.view.state.doc.toString() === before && after !== before) this.replaceContent(after);
+      if (this.path === path && this.view.state.doc.toString() === before && after !== before) { this.replaceContent(after); if (path) this.onChange(path, after); } // saved and compiled like typing
       this.onNotice?.(after === before ? 'Already formatted' : 'Formatted with typstyle');
     } catch (e) {
       this.onNotice?.(`Could not format: ${e instanceof Error ? e.message : String(e)}`);

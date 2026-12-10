@@ -318,7 +318,7 @@ export class App {
   // ================= compile =================
   private scheduleAutoCompile = debounce(() => {
     if (settings.get().autoCompile && this.project && !this.isTypst) this.compile();
-  }, settings.get().autoCompileDelay);
+  }, () => settings.get().autoCompileDelay);
   // Typst compiles in milliseconds, so its preview follows typing live.
   private scheduleTypstPreview = debounce(() => { if (this.project && this.isTypst && settings.get().typstLive) this.compile(); }, 250);
 
@@ -1961,7 +1961,7 @@ export class App {
       if (at < 0) return;
       next = main.slice(0, at) + `\\bibliographystyle{plain}\n\\bibliography{${bib.replace(/\.bib$/, '')}}\n\n` + main.slice(at);
     }
-    if (mainPath === this.current) this.editor.replaceContent(next); else this.setFile(mainPath, next, 'ui');
+    this.setFile(mainPath, next, 'ui'); // updates the editor too when the main file is open
     toast(`Added a bibliography to ${mainPath}`, 'info');
   }
 

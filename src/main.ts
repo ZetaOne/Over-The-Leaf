@@ -302,18 +302,29 @@ function newProjectDialog(initialTab: 'templates' | 'saved' | 'library' | 'unive
   ], { wide: true });
 }
 
+/** Text from a file: UTF-8, or — for older projects saved as Latin-1/Windows-1252 — decoded as that instead of turning accents into �. */
+function decodeText(bytes: Uint8Array, onLegacy: () => void): string {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+  catch { onLegacy(); return new TextDecoder('windows-1252').decode(bytes); }
+}
+
 function importZip() {
   const input = h('input', { type: 'file', accept: '.zip', onchange: async () => {
     const f = input.files?.[0];
     if (!f) return;
     const { unzipSync } = await import('fflate');
-    const entries = unzipSync(new Uint8Array(await f.arrayBuffer()));
+    let entries: Record<string, Uint8Array>;
+    try { entries = unzipSync(new Uint8Array(await f.arrayBuffer())); }
+    catch (e) { toast(`Could not read ${f.name} as a .zip file: ${e instanceof Error ? e.message : String(e)}`, 'error', 8000); return; }
     const names = Object.keys(entries).filter((n) => !n.endsWith('/') && !isJunkPath('/' + n) && safePath(n));
     const first = names[0]?.split('/') || [];
     let prefix = '';
     if (first.length > 1 && names.every((n) => n.startsWith(first[0] + '/'))) prefix = first[0] + '/';
     const files: Record<string, string | Uint8Array> = {};
-    for (const n of names) { const p = safePath(n.slice(prefix.length)); if (p) files[p] = isTextPath(p) ? new TextDecoder().decode(entries[n]) : entries[n]; }
+    const legacy: string[] = [];
+    for (const n of names) { const p = safePath(n.slice(prefix.length)); if (p) files[p] = isTextPath(p) ? decodeText(entries[n], () => legacy.push(p)) : entries[n]; }
+    if (!Object.keys(files).length) { toast(`${f.name} has no files to import`, 'error'); return; }
+    if (legacy.length) toast(`Read ${legacy.slice(0, 3).join(', ')}${legacy.length > 3 ? '…' : ''} as Latin-1 (not UTF-8); they are saved as UTF-8 now — use \\usepackage[utf8]{inputenc} or remove [latin1]`, 'info', 10000);
     const p = await store.createProject(f.name.replace(/\.zip$/i, ''), files);
     location.hash = `#/project/${p.id}`;
   } });
@@ -338,6 +349,8 @@ function importFromGithub() {
 
 // ================= Join a live session =================
 async function joinSession(room: string, password: string) {
+  // The shared files replace the stored copy of an existing project: close it first so the open app can't save over them.
+  if (app.project) await app.closeProject();
   const existing = (await store.listProjects()).find((p) => p.collabRoom === `${room}#${password}`);
   const status = h('p', null, 'Connecting to peers…');
   const m = modal('Joining live session', h('div', null, status, h('div', { class: 'spinner' })), [{ label: 'Cancel', onClick: () => { clearInterval(timer); probe.destroy(); location.hash = '#/'; } }]);
@@ -354,14 +367,14 @@ async function joinSession(room: string, password: string) {
       if (existing) { await store.replaceAllFiles(existing.id, files); pid = existing.id; }
       else pid = (await store.createProject(`${meta.name || 'Shared project'} (shared)`, files, { mainFile: meta.mainFile, engine: meta.engine || 'pdflatex', collabRoom: `${room}#${password}` })).id;
       m.close();
+      pendingJoin = { room, password, pid };
       location.hash = `#/project/${pid}`;
-      pendingJoin = { room, password };
     } else if (Date.now() - started > 30000) {
       status.textContent = 'No peers found yet. Make sure the host still has the project open and that you both use the same signaling server (Settings → Share).';
     }
   }, 500);
 }
-let pendingJoin: { room: string; password: string } | null = null;
+let pendingJoin: { room: string; password: string; pid: string } | null = null;
 
 // ================= Routing =================
 async function route() {
@@ -369,9 +382,9 @@ async function route() {
   const proj = /^#\/project\/([^/]+)/.exec(hash);
   const join = /^#\/join\/([^/]+)\/([^/]+)/.exec(hash);
   if (proj) {
-    if (app.project?.id === proj[1]) return;
-    await app.openProject(proj[1]);
-    if (pendingJoin) { const j = pendingJoin; pendingJoin = null; app.startCollab(j.room, j.password, false); toast('Joined live session', 'success'); }
+    if (app.project?.id !== proj[1]) await app.openProject(proj[1]);
+    if (pendingJoin && pendingJoin.pid !== proj[1]) pendingJoin = null; // only for the project it was made for
+    if (pendingJoin && app.project?.id === proj[1]) { const j = pendingJoin; pendingJoin = null; app.startCollab(j.room, j.password, false); toast('Joined live session', 'success'); }
   } else if (join) joinSession(decodeURIComponent(join[1]), decodeURIComponent(join[2]));
   else showDashboard();
 }
@@ -468,7 +481,8 @@ const api: AgentApi = {
     return { edited: p, line: c.slice(0, i).split('\n').length };
   },
   async deleteFile({ path, projectId }) {
-    const t = await target(projectId);
+    const t = await filesOf(projectId);
+    if (t.files[cleanPath(path)] === undefined) throw new Error(`${path} does not exist`);
     if (t.live) await app.removeFile(cleanPath(path), 'agent'); else await store.deleteFile(t.project.id, cleanPath(path));
     return { deleted: path };
   },
@@ -484,7 +498,8 @@ const api: AgentApi = {
     return { renamed: `${from} → ${to}` };
   },
   async setMainFile({ path, projectId }) {
-    const t = await target(projectId);
+    const t = await filesOf(projectId);
+    if (typeof t.files[cleanPath(path)] !== 'string') throw new Error(`${path} is not a text file in the project`);
     if (t.live) { await app.updateProject({ mainFile: cleanPath(path) }); app.renderTree(); } else { t.project.mainFile = cleanPath(path); await store.saveProject(t.project); }
     return { mainFile: path };
   },
@@ -497,8 +512,10 @@ const api: AgentApi = {
     if (projectId && projectId !== app.project?.id) await api.openProject({ projectId });
     if (!app.project) throw new Error('No project open');
     while (app.compiling) await new Promise((r) => setTimeout(r, 200));
+    const before = app.lastCompile;
     await app.compile();
-    const out = app.lastCompile!;
+    const out = app.lastCompile;
+    if (!out || out === before) throw new Error('The compile did not finish (engine error); see getLog or the app status');
     return {
       success: out.success, durationMs: Math.round(out.durationMs), pages: app.pdf.pageCount,
       errors: out.diagnostics.filter((d) => d.severity === 'error'),
@@ -535,7 +552,7 @@ const api: AgentApi = {
     if (!t.live) throw new Error('Open the project first to comment');
     return app.addComment(cleanPath(path), line, text, 'Agent');
   },
-  async openFile({ path, line }) { if (!app.project) throw new Error('No project open'); app.openFile(cleanPath(path), line); return { opened: path }; },
+  async openFile({ path, line }) { if (!app.project) throw new Error('No project open'); if (!app.files.has(cleanPath(path))) throw new Error(`${path} does not exist`); app.openFile(cleanPath(path), line); return { opened: path }; },
   async getSelection() { return { file: app.current, line: app.current ? app.editor.cursorLine() : null, selection: app.current ? app.editor.selectionText() : '' }; },
 };
 exposeApi(api);

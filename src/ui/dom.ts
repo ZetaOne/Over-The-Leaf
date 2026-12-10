@@ -35,7 +35,8 @@ export function icon(name: string) {
 
 export function modal(title: string, body: Node, buttons: { label: string; primary?: boolean; danger?: boolean; onClick?: () => boolean | void | Promise<boolean | void> }[] = [], opts: { wide?: boolean; onClose?: () => void } = {}) {
   const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); opts.onClose?.(); };
-  const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+  // Esc closes only the dialog on top (a prompt opened from another dialog), not every open one.
+  const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && overlay === [...document.querySelectorAll('.modal-overlay')].pop()) { e.stopImmediatePropagation(); close(); } };
   document.addEventListener('keydown', onKey);
   const overlay = h('div', { class: 'modal-overlay', onmousedown: (e: Event) => { if (e.target === overlay) close(); } },
     h('div', { class: `modal ${opts.wide ? 'wide' : ''}`, role: 'dialog', 'aria-label': title },
@@ -97,9 +98,10 @@ export function menu(anchor: HTMLElement, items: ({ label: string; onClick: () =
   return m;
 }
 
-export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number) {
+/** `ms` may be a function, read on every call (for delays the user can change in Settings). */
+export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number | (() => number)) {
   let t: number | undefined;
-  const d = (...a: A) => { clearTimeout(t); t = window.setTimeout(() => fn(...a), ms); };
+  const d = (...a: A) => { clearTimeout(t); t = window.setTimeout(() => fn(...a), typeof ms === 'function' ? ms() : ms); };
   d.cancel = () => clearTimeout(t);
   d.flush = (...a: A) => { clearTimeout(t); fn(...a); };
   return d;

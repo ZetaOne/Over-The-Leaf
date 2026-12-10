@@ -83,16 +83,17 @@ export function githubLoginDialog(onDone?: () => void) {
     h('label', { class: 'field' }, h('span', null, 'Token'), tokenInput),
   );
   const m = modal('Connect GitHub', body, [
-    { label: 'Cancel', onClick: () => abort?.abort() },
+    { label: 'Cancel' },
     { label: 'Connect with token', primary: true, onClick: async () => {
       if (!tokenInput.value.trim()) return false;
       try { const u = await gh.signInWithToken(tokenInput.value); toast(`Signed in as ${u.login}`, 'success'); onDone?.(); }
       catch (e) { toast((e as Error).message, 'error', 6000); return false; }
     } },
-  ]);
+  ], { onClose: () => abort?.abort() }); // ✕, Esc and Cancel all stop waiting for GitHub
 }
 
 function githubDialog(app: App) {
+  if (!app.project) return; // signed in after leaving the project
   if (!gh.isSignedIn()) return githubLoginDialog(() => githubDialog(app));
   const p = app.project!;
   const body = h('div');
@@ -138,7 +139,7 @@ function githubDialog(app: App) {
     }
   };
   const push = async (msg?: string) => {
-    const link = app.project!.github!;
+    const proj = app.project!, link = proj.github!;
     const message = msg || (await promptDialog('Commit', 'Commit message', 'Update from Over-The-Leaf', 'Push'));
     if (!message) return;
     try {
@@ -152,14 +153,17 @@ function githubDialog(app: App) {
       pr.set('Comparing with GitHub…');
       const sha = await gh.pushFiles(link.owner, link.repo, link.branch, files, message, (s, d, t) => pr.set(s, d, t), link.paths).catch((e) => { pr.fail((e as Error).message); throw e; });
       pr.close();
-      await app.updateProject({ github: { ...link, lastSha: sha, paths: Object.keys(files).filter((p) => !p.startsWith('.git/')) } });
+      const github = { ...link, lastSha: sha, paths: Object.keys(files).filter((p) => !p.startsWith('.git/')) };
+      // Another project was opened while pushing: record the push on the project it came from, not the open one.
+      if (app.project !== proj) { proj.github = github; await store.saveProject(proj); toast('Pushed to GitHub', 'success'); return; }
+      await app.updateProject({ github });
       status.textContent = `Pushed ${sha.slice(0, 7)}`;
       toast('Pushed to GitHub', 'success');
       render();
     } catch (e) { status.textContent = (e as Error).message; toast((e as Error).message, 'error', 6000); }
   };
   const pull = async () => {
-    const link = app.project!.github!;
+    const proj = app.project!, link = proj.github!;
     if (!(await confirmDialog('Pull from GitHub', 'Replace the project files with the version on GitHub? Your current state is saved to History first.', 'Pull'))) return;
     try {
       await app.saveNow();
@@ -168,6 +172,8 @@ function githubDialog(app: App) {
       pr.set('Reading the repository…');
       const { files, sha } = await gh.fetchRepoFiles(link.owner, link.repo, link.branch, (dn, t, b) => pr.set('Downloading files…', dn, t, b)).catch((e) => { pr.fail((e as Error).message); throw e; });
       pr.close();
+      // The project was closed (or another opened) during the download: don't apply it to whatever is open now.
+      if (app.project !== proj) { toast(`Pull of ${link.owner}/${link.repo} cancelled: the project was closed`, 'info', 6000); return; }
       for (const path of [...app.files.keys()]) if (!(path in files) && !path.startsWith('.overtheleaf/')) await app.removeFile(path, 'ui');
       for (const [path, c] of Object.entries(files)) app.setFile(path, c, 'ui');
       await app.updateProject({ github: { ...link, lastSha: sha, paths: Object.keys(files) } });
@@ -321,7 +327,7 @@ export function settingsDialog(app: App | null) {
         h('div', { style: 'height:12px' }),
         check('pdfDark', 'Dark PDF preview (inverts page colours)')),
       Editor: () => h('div', null,
-        field('Font size', bind('fontSize', h('input', { class: 'input', type: 'number', min: '9', max: '32' }), Number)),
+        field('Font size', bind('fontSize', h('input', { class: 'input', type: 'number', min: '9', max: '32' }), (v) => Math.min(32, Math.max(9, Number(v) || 14)))),
         field('Font family', bind('fontFamily', h('input', { class: 'input' }))),
         field('Keybindings', bind('keymap', h('select', { class: 'input' }, h('option', { value: 'default' }, 'Default'), h('option', { value: 'vim' }, 'Vim'), h('option', { value: 'emacs' }, 'Emacs')))),
         check('lineWrap', 'Wrap long lines'), check('lineNumbers', 'Line numbers'), check('spellcheck', 'Spell check (browser dictionary)'),
@@ -334,7 +340,7 @@ export function settingsDialog(app: App | null) {
         field('Your display name (comments, collaboration)', bind('displayName', h('input', { class: 'input' })))),
       Compiler: () => h('div', null,
         check('autoCompile', 'Auto-compile while typing'),
-        field('Auto-compile delay (ms)', bind('autoCompileDelay', h('input', { class: 'input', type: 'number', min: '300', step: '100' }), Number)),
+        field('Auto-compile delay (ms)', bind('autoCompileDelay', h('input', { class: 'input', type: 'number', min: '300', step: '100' }), (v) => Math.max(300, Number(v) || 1500))),
         check('draftMode', 'Draft mode (skips images, faster)'),
         check('stopOnFirstError', 'Stop at the first error (no PDF until every error is fixed; off = keep going like Overleaf)'),
         field('TeX Live package bundles', bind('texPackages', h('select', { class: 'input' },
@@ -468,11 +474,22 @@ async function resetEverything(keepTex: boolean, keepAuth: boolean) {
 // ================= Drawers =================
 function renderDrawer(app: App, kind: 'history' | 'comments' | 'chat' | null) {
   const el = app.drawerElement;
-  if (!kind) { el.replaceChildren(); return; }
+  if (!kind) { el.replaceChildren(); delete el.dataset.kind; return; }
+  // Drawers are rebuilt when a peer's message, a comment or a suggestion arrives: keep what is being typed.
+  const kept = new Map<string, { value: string; focused: boolean; at: number | null }>();
+  if (el.dataset.kind === kind) for (const i of el.querySelectorAll<HTMLInputElement>('[data-keep]')) kept.set(i.dataset.keep!, { value: i.value, focused: document.activeElement === i, at: i.selectionStart });
+  const reopened = el.dataset.kind === kind;
+  el.dataset.kind = kind;
   const head = (title: string, ...extra: HTMLElement[]) => h('div', { class: 'pane-head' }, h('span', { class: 'title grow' }, title), ...extra, h('button', { class: 'icon-btn', onclick: () => app.toggleDrawer(kind) }, '✕'));
   if (kind === 'history') historyDrawer(app, el, head);
   if (kind === 'comments') commentsDrawer(app, el, head);
-  if (kind === 'chat') chatDrawer(app, el, head);
+  if (kind === 'chat') chatDrawer(app, el, head, !reopened);
+  for (const i of el.querySelectorAll<HTMLInputElement>('[data-keep]')) {
+    const k = kept.get(i.dataset.keep!);
+    if (!k) continue;
+    if (k.value && !i.value) i.value = k.value;
+    if (k.focused) { i.focus(); if (k.at !== null) i.setSelectionRange(k.at, k.at); }
+  }
 }
 
 async function historyDrawer(app: App, el: HTMLElement, head: (t: string, ...x: HTMLElement[]) => HTMLElement) {
@@ -529,8 +546,16 @@ function showSnapshot(app: App, s: store.Snapshot, prev?: store.Snapshot) {
   modal(`Version — ${new Date(s.time).toLocaleString()}${s.label ? ' · ' + s.label : ''}`, h('div', null,
     h('p', { class: 'small muted' }, compareTo.value === 'current' ? 'Red = in this version, green = in the current project.' : ''),
     h('div', { class: 'row', style: 'margin-bottom:8px' }, sel, compareTo), diffEl), [
-    { label: 'Label…', onClick: async () => { const l = await promptDialog('Label version', 'Label', s.label || ''); if (l !== null) await store.labelSnapshot(s.id, l); renderDrawer(app, 'history'); } },
-    { label: 'Restore this file', onClick: () => { const p = sel.value; const c = s.files[p]; if (c !== undefined) app.setFile(p, c, 'ui'); toast(`Restored ${p}`, 'success'); } },
+    { label: 'Label…', onClick: async () => { const l = await promptDialog('Label version', 'Label', s.label || ''); if (l !== null) { await store.labelSnapshot(s.id, l); s.label = l || undefined; } if (app.drawer === 'history') renderDrawer(app, 'history'); } },
+    { label: 'Restore this file', onClick: async () => {
+      const p = sel.value; const c = s.files[p];
+      if (c === undefined) {
+        // The file didn't exist in that version: restoring it means removing it.
+        if (!(await confirmDialog('Not in this version', `${p} did not exist in this version. Delete it from the project?`, 'Delete', true))) return false;
+        await app.removeFile(p, 'ui'); toast(`Removed ${p}`, 'success'); return;
+      }
+      app.setFile(p, c, 'ui'); toast(`Restored ${p}`, 'success');
+    } },
     { label: 'Restore entire project', danger: true, onClick: async () => {
       if (!(await confirmDialog('Restore version', 'Replace all project files with this version? The current state is saved to History first.', 'Restore', true))) return false;
       await restoreSnapshot(app, s);
@@ -562,7 +587,7 @@ function commentsDrawer(app: App, el: HTMLElement, head: (t: string, ...x: HTMLE
       list.length ? list.map((c) => {
         const content = app.files.get(c.path);
         const line = typeof content === 'string' ? T.reanchor(c, content) : c.line;
-        const reply = h('input', { class: 'input', placeholder: 'Reply…', onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' && reply.value.trim()) update((x) => x.replies.push({ author: me, text: reply.value.trim(), time: Date.now() }), c.id); } });
+        const reply = h('input', { class: 'input', placeholder: 'Reply…', 'data-keep': `reply:${c.id}`, onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' && reply.value.trim()) { const text = reply.value.trim(); reply.value = ''; update((x) => x.replies.push({ author: me, text, time: Date.now() }), c.id); } } });
         return h('div', { class: `comment-card ${c.resolved ? 'resolved' : ''}` },
           h('div', { class: 'row' }, h('span', { class: 'who grow' }, c.author), h('span', { class: 'small muted' }, timeAgo(c.time))),
           h('div', { class: 'quote', title: 'Go to line', onclick: () => app.openFile(c.path, line) }, `${c.path}:${line}  ${c.anchor.trim()}`),
@@ -609,7 +634,7 @@ function trackedSection(app: App): HTMLElement {
     !total ? h('p', { class: 'small muted' }, d.tracking ? 'Tracking is on. Edits will appear here as suggestions.' : 'Turn on ✎ Track to keep edits as suggestions that can be accepted or rejected. With an agent connected, its edits are tracked too.') : null);
 }
 
-function chatDrawer(app: App, el: HTMLElement, head: (t: string, ...x: HTMLElement[]) => HTMLElement) {
+function chatDrawer(app: App, el: HTMLElement, head: (t: string, ...x: HTMLElement[]) => HTMLElement, first = true) {
   const c = app.collab;
   if (!c) {
     el.replaceChildren(head('Chat'), h('div', { class: 'pane-body', style: 'padding:12px' }, h('p', { class: 'muted' }, 'Chat is available during a live session.'),
@@ -618,8 +643,8 @@ function chatDrawer(app: App, el: HTMLElement, head: (t: string, ...x: HTMLEleme
   }
   const msgs = h('div', { class: 'chat-msgs' }, c.chat.toArray().map((m) => h('div', { class: 'chat-msg' },
     h('div', { class: 'who', style: `color:${safeColor(m.color)}` }, m.name, h('span', { class: 'small muted' }, ' · ' + new Date(m.time).toLocaleTimeString())), h('div', { class: 'txt' }, m.text))));
-  const input = h('input', { class: 'input', placeholder: 'Message…', onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' && input.value.trim()) { c.sendChat(input.value.trim()); input.value = ''; } } });
+  const input = h('input', { class: 'input', placeholder: 'Message…', 'data-keep': 'chat', onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' && input.value.trim()) { const text = input.value.trim(); input.value = ''; c.sendChat(text); } } });
   el.replaceChildren(head('Chat'), msgs, h('div', { class: 'chat-input' }, input));
   msgs.scrollTop = msgs.scrollHeight;
-  input.focus();
+  if (first) input.focus(); // only when the chat is opened, not on every incoming message
 }

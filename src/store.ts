@@ -291,6 +291,7 @@ export async function labelSnapshot(id: string, label: string) {
     s.label = label;
     store.put(s);
   }
+  await done(t);
 }
 
 // ---------- local folder handles ----------
