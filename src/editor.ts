@@ -3,7 +3,7 @@ import {
   EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection,
   dropCursor, rectangularSelection, crosshairCursor, highlightSpecialChars, gutter, GutterMarker,
 } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentWithTab, undo, redo } from '@codemirror/commands';
 import {
   StreamLanguage, syntaxHighlighting, HighlightStyle, bracketMatching, foldGutter, foldKeymap,
   foldService, indentOnInput,
@@ -27,6 +27,7 @@ import type { Diagnostic } from './compiler';
 import { COMMANDS, ENVIRONMENTS, PACKAGES } from './latex-data';
 import { trackField, trackConfig, trackExtension, setChanges, untracked, trackAs, acceptChanges, rejectChanges, validChanges, minimalChanges, type Change } from './track';
 import { visualMode } from './visual';
+import * as RE from './richedit';
 
 // ---------- languages ----------
 const latexLang = StreamLanguage.define(stex);
@@ -240,10 +241,21 @@ export class Editor {
       keymap.of([
         // Ctrl/⌘+Enter compiles (handled app-wide); don't let the default keymap also insert a blank line.
         { key: 'Mod-Enter', run: () => true },
+        // Word-style formatting (before the default keymap, which binds Mod-u to "undo selection").
+        { key: 'Mod-b', run: (v) => this.fmt(v, 'bold') },
+        { key: 'Mod-i', run: (v) => this.fmt(v, 'italic') },
+        { key: 'Mod-u', run: (v) => this.fmt(v, 'underline') },
+        { key: 'Mod-k', run: () => { if (!this.lang) return false; this.onLink?.(); return true; } },
+        { key: 'Mod-Alt-0', run: () => this.setStyle('p') },
+        { key: 'Mod-Alt-1', run: () => this.setStyle('section') },
+        { key: 'Mod-Alt-2', run: () => this.setStyle('subsection') },
+        { key: 'Mod-Alt-3', run: () => this.setStyle('subsubsection') },
+        { key: 'Mod-Alt-4', run: () => this.setStyle('paragraph') },
+        { key: 'Mod-Shift-7', run: () => this.list('enumerate') },
+        { key: 'Mod-Shift-8', run: () => this.list('itemize') },
+        RE.listEnter(() => this.lang),
         ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap,
         ...completionKeymap, indentWithTab,
-        { key: 'Mod-b', run: (v) => (this.isTypst ? wrapSelection(v, '*', '*') : wrapSelection(v, '\\textbf{', '}')) },
-        { key: 'Mod-i', run: (v) => (this.isTypst ? wrapSelection(v, '_', '_') : wrapSelection(v, '\\textit{', '}')) },
         { key: 'Mod-/', run: toggleComment },
         { key: 'Shift-Alt-f', run: () => { if (!this.isTypst) return false; this.formatTypst(); return true; } },
       ]),
@@ -258,7 +270,26 @@ export class Editor {
       baseTheme,
       // In Typst files, pasted LaTeX maths ($..$, \[..\], \(..\), equation/align) becomes Typst maths.
       EditorView.domEventHandlers({
+        drop: (e, view) => {
+          const files = [...(e.dataTransfer?.files || [])].filter((f) => /\.(png|jpe?g|pdf|gif|svg|webp|eps)$/i.test(f.name) || f.type.startsWith('image/'));
+          if (!this.lang || !files.length || !this.onFiles) return false;
+          e.preventDefault();
+          const pos = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.selection.main.head;
+          view.dispatch({ selection: { anchor: pos } });
+          this.onFiles(files);
+          return true;
+        },
         paste: (e, view) => {
+          const imgs = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/'));
+          if (this.lang && imgs.length && this.onFiles) { e.preventDefault(); this.onFiles(imgs); return true; }
+          const plain = e.clipboardData?.getData('text/plain')?.trim() || '';
+          const sel = view.state.selection.main;
+          // Pasting a web address over selected text makes it a link, as in Docs.
+          if (this.lang && !sel.empty && /^(https?:\/\/|mailto:)\S+$/.test(plain) && !/\n/.test(view.state.sliceDoc(sel.from, sel.to))) {
+            e.preventDefault();
+            view.dispatch({ changes: { from: sel.from, to: sel.to, insert: RE.linkMarkup(this.lang, plain, view.state.sliceDoc(sel.from, sel.to)) }, userEvent: 'input.paste' });
+            return true;
+          }
           if (!this.isTypst) return false;
           const text = e.clipboardData?.getData('text/plain') || '';
           const m = /^\s*(?:\$\$([\s\S]+)\$\$|\$([^$]+)\$|\\\[([\s\S]+)\\\]|\\\(([\s\S]+)\\\)|\\begin\{(?:equation|align|gather)\*?\}([\s\S]+)\\end\{(?:equation|align|gather)\*?\})\s*$/.exec(text);
@@ -326,7 +357,7 @@ export class Editor {
       this.comp.lang.reconfigure(typ ? typstLang() : path.endsWith('.bib') ? bibtexLang : /\.(tex|sty|cls|ltx|dtx|bbl|def)$/.test(path) ? latexLang : []),
       this.comp.ac.reconfigure(this.acFor(s, typ)),
       this.comp.track.reconfigure(trackConfig.of(this.trackCfg)),
-      this.comp.visual.reconfigure(this.visualOn && /\.(tex|ltx)$/.test(path) ? visualMode({ fileUrl: (p) => this.fileUrl(p) }) : []),
+      this.comp.visual.reconfigure(this.visualOn && /\.(tex|ltx)$/.test(path) ? visualMode({ fileUrl: (p) => this.fileUrl(p), onEditTable: (pos) => this.onEditTable?.(pos) }) : []),
     ] });
     this.path = path;
   }
@@ -380,7 +411,7 @@ export class Editor {
   // ---------- visual mode ----------
   setVisual(on: boolean) {
     this.visualOn = on;
-    this.view.dispatch({ effects: this.comp.visual.reconfigure(on && this.path && /\.(tex|ltx)$/.test(this.path) ? visualMode({ fileUrl: (p) => this.fileUrl(p) }) : []) });
+    this.view.dispatch({ effects: this.comp.visual.reconfigure(on && this.path && /\.(tex|ltx)$/.test(this.path) ? visualMode({ fileUrl: (p) => this.fileUrl(p), onEditTable: (pos) => this.onEditTable?.(pos) }) : []) });
   }
   get visual() { return this.visualOn; }
 
@@ -396,6 +427,39 @@ export class Editor {
   cursorLine() { return this.view.state.doc.lineAt(this.view.state.selection.main.head).number; }
   lineText(n: number) { const d = this.view.state.doc; return n >= 1 && n <= d.lines ? d.line(n).text : ''; }
   get isTypst() { return !!this.path?.endsWith('.typ'); }
+  /** 'tex' or 'typ' for documents the formatting commands apply to; null for other files (.bib, .sty…). */
+  get lang(): RE.Lang | null { return this.path?.endsWith('.typ') ? 'typ' : this.path && /\.(tex|ltx)$/.test(this.path) ? 'tex' : null; }
+  /** Called for Ctrl+K: the app shows the link dialog. */
+  onLink?: () => void;
+  /** Image files dropped or pasted into the editor (the app saves them and inserts a figure). */
+  onFiles?: (files: File[]) => void;
+  /** Visual mode's "Edit table" button. */
+  onEditTable?: (pos: number) => void;
+
+  private fmt(v: EditorView, kind: RE.InlineKind) { if (!this.lang) return false; return RE.toggleInline(v, this.lang, kind); }
+  toggleFormat(kind: RE.InlineKind) { this.fmt(this.view, kind); this.view.focus(); }
+  setStyle(style: RE.BlockStyle) { if (!this.lang) return false; RE.setBlockStyle(this.view, this.lang, style); this.view.focus(); return true; }
+  list(kind: 'itemize' | 'enumerate') { if (!this.lang) return false; RE.toggleList(this.view, this.lang, kind); this.view.focus(); return true; }
+  /** What the toolbar should show as active at the cursor. */
+  formatState() {
+    const L = this.lang, st = this.view.state;
+    if (!L) return null;
+    return {
+      bold: RE.inlineActive(st, L, 'bold'), italic: RE.inlineActive(st, L, 'italic'), underline: RE.inlineActive(st, L, 'underline'), mono: RE.inlineActive(st, L, 'mono'),
+      style: RE.blockStyleAt(st, L), list: RE.listKindAt(st, L),
+    };
+  }
+  linkAt() { return this.lang ? RE.linkAt(this.view.state, this.lang) : null; }
+  replaceRange(from: number, to: number, insert: string, select?: [number, number]) {
+    this.view.dispatch({ changes: { from, to, insert }, selection: select ? EditorSelection.range(from + select[0], from + select[1]) : { anchor: from + insert.length }, scrollIntoView: true, userEvent: 'input' });
+    this.view.focus();
+  }
+  get doc() { return this.view.state.doc.toString(); }
+  /** Insert without moving the cursor (e.g. a \usepackage line in the preamble). */
+  insertAt(pos: number, text: string) { this.view.dispatch({ changes: { from: pos, insert: text }, userEvent: 'input' }); }
+  get cursor() { return this.view.state.selection.main.head; }
+  undo() { undo(this.view); this.view.focus(); }
+  redo() { redo(this.view); this.view.focus(); }
   onNotice?: (msg: string) => void;
 
   /** Format the current Typst file with typstyle (Shift+Alt+F). */

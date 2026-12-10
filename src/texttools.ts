@@ -72,6 +72,76 @@ export function citeKeys(files: Record<string, FileContent>): { key: string; inf
   return out;
 }
 
+export interface BibEntry { key: string; type: string; title: string; author: string; year: string; venue: string; file: string }
+
+/** Strip TeX markup from a bib field for display. */
+function plainField(v: string) {
+  return v.replace(/\\[a-zA-Z]+\*?\s*/g, '').replace(/[{}]/g, '').replace(/~/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/** BibTeX entries with the fields a citation picker shows. */
+export function bibEntries(files: Record<string, FileContent>): BibEntry[] {
+  const out: BibEntry[] = [];
+  for (const [p, c] of Object.entries(files)) {
+    if (typeof c !== 'string' || !p.endsWith('.bib')) continue;
+    for (const m of c.matchAll(/@(\w+)\s*\{\s*([^,\s]+)\s*,([\s\S]*?)(?=\n\s*@|$)/g)) {
+      if (/^(comment|string|preamble)$/i.test(m[1])) continue;
+      const field = (name: string) => {
+        const f = new RegExp(`(?:^|[,\\s])${name}\\s*=\\s*`, 'i').exec(m[3]);
+        if (!f) return '';
+        let i = f.index + f[0].length;
+        const open = m[3][i];
+        if (open === '{') { let d = 0, j = i; for (; j < m[3].length; j++) { if (m[3][j] === '{') d++; else if (m[3][j] === '}' && --d === 0) break; } return plainField(m[3].slice(i + 1, j)); }
+        if (open === '"') { const j = m[3].indexOf('"', i + 1); return plainField(m[3].slice(i + 1, j)); }
+        return plainField(/^[^,\n]*/.exec(m[3].slice(i))![0]);
+      };
+      const author = field('author');
+      const names = author.split(/\s+and\s+/i).map((a) => (a.includes(',') ? a.split(',')[0] : a.split(' ').pop() || '').trim()).filter(Boolean);
+      out.push({ key: m[2], type: m[1].toLowerCase(), title: field('title'), year: field('year') || field('date').slice(0, 4),
+        author: names.length > 2 ? `${names[0]} et al.` : names.join(' & '), venue: field('journal') || field('booktitle') || field('publisher'), file: p });
+    }
+  }
+  return out;
+}
+
+/** Content of the first/last `re` match (ending in an opening brace) up to its matching brace. */
+function braced(s: string, re: RegExp, last: boolean): string | null {
+  const all = [...s.matchAll(re)];
+  const m = last ? all[all.length - 1] : all[0];
+  if (!m) return null;
+  let d = 1, i = m.index! + m[0].length;
+  for (const start = i; i < s.length; i++) {
+    if (s[i] === '\\') { i++; continue; }
+    if (s[i] === '{') d++;
+    else if (s[i] === '}' && --d === 0) return s.slice(start, i);
+  }
+  return s.slice(m.index! + m[0].length);
+}
+
+export interface LabelInfo { label: string; kind: 'figure' | 'table' | 'equation' | 'section' | 'other'; text: string; file: string }
+
+/** \label{...}s with what they label: the figure/table caption, the section title or the equation. */
+export function labelInfo(files: Record<string, FileContent>): LabelInfo[] {
+  const out: LabelInfo[] = [];
+  for (const [p, c] of Object.entries(files)) {
+    if (typeof c !== 'string' || !p.endsWith('.tex')) continue;
+    for (const m of c.matchAll(/\\label\{([^}]+)\}/g)) {
+      const back = c.slice(Math.max(0, m.index! - 1500), m.index!);
+      const env = [...back.matchAll(/\\(begin|end)\{(figure|table|equation|align|gather|multline|eqnarray|subfigure|wrapfigure)\*?\}/g)];
+      const open = env.length && env[env.length - 1][1] === 'begin' ? env[env.length - 1][2] : '';
+      // The caption of the same float: the last one before the label, else the first one after it.
+      const capBefore = braced(back.split(/\\begin\{(?:figure|table)/).pop() || '', /\\caption(?:\[[^\]]*\])?\{/g, true);
+      const cap = capBefore !== null ? [, capBefore] : (() => { const a = braced(c.slice(m.index!, m.index! + 600).split(/\\end\{(?:figure|table)/)[0], /\\caption(?:\[[^\]]*\])?\{/g, false); return a !== null ? [, a] : null; })();
+      const sec = /\\(chapter|section|subsection|subsubsection|paragraph)\*?\{([^\n]*)\}\s*$/.exec(back);
+      const kind: LabelInfo['kind'] = /figure/.test(open) ? 'figure' : open === 'table' ? 'table' : open ? 'equation' : sec ? 'section'
+        : /^fig/.test(m[1]) ? 'figure' : /^tab/.test(m[1]) ? 'table' : /^eq/.test(m[1]) ? 'equation' : /^(sec|ch)/.test(m[1]) ? 'section' : 'other';
+      const text = kind === 'section' && sec ? sec[2] : (kind === 'figure' || kind === 'table') && cap ? cap[1]! : kind === 'equation' ? back.split(/\\begin\{[a-z]+\*?\}/).pop()!.trim().slice(-80) : '';
+      out.push({ label: m[1], kind, text: plainField(text).slice(0, 120), file: p });
+    }
+  }
+  return out.sort((a, b) => a.label.localeCompare(b.label));
+}
+
 /** Approximate word count in the spirit of texcount. */
 /** Word count for Typst: drop comments, maths, code (#...) and markup, then count as text. */
 export function typstWordCount(src: string) {

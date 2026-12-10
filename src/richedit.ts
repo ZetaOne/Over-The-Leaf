@@ -1,0 +1,507 @@
+// Word-style editing commands that write ordinary LaTeX (or Typst) markup.
+// Formatting toggles on and off like in a word processor, the paragraph style can be read and set
+// for the current line, lists are made from the selected lines and continue on Enter, and tables
+// are parsed into a grid that a dialog can edit and write back.
+import { EditorSelection, type EditorState, type ChangeSpec, type SelectionRange } from '@codemirror/state';
+import type { EditorView, KeyBinding } from '@codemirror/view';
+
+export type Lang = 'tex' | 'typ';
+export type InlineKind = 'bold' | 'italic' | 'underline' | 'mono';
+export type BlockStyle = 'p' | 'chapter' | 'section' | 'subsection' | 'subsubsection' | 'paragraph';
+
+const TEX_CMD: Record<InlineKind, string[]> = {
+  // The first name is the one written; the others are recognised when toggling off.
+  bold: ['textbf', 'mathbf'], italic: ['textit', 'emph', 'textsl'], underline: ['underline', 'uline'], mono: ['texttt'],
+};
+const TYP_MARK: Record<InlineKind, [string, string]> = { bold: ['*', '*'], italic: ['_', '_'], underline: ['#underline[', ']'], mono: ['`', '`'] };
+
+export const STYLE_LABEL: Record<BlockStyle, string> = {
+  p: 'Normal text', chapter: 'Chapter', section: 'Heading 1', subsection: 'Heading 2', subsubsection: 'Heading 3', paragraph: 'Heading 4',
+};
+const TYP_LEVEL: Partial<Record<BlockStyle, number>> = { chapter: 1, section: 1, subsection: 2, subsubsection: 3, paragraph: 4 };
+
+/** Index of the brace closing the `{` at `open`, or -1. Skips escaped characters and comments. */
+export function closeBrace(s: string, open: number, limit = 20000): number {
+  let depth = 0;
+  for (let i = open, end = Math.min(s.length, open + limit); i < end; i++) {
+    const c = s[i];
+    if (c === '\\') { i++; continue; }
+    if (c === '%') { const nl = s.indexOf('\n', i); if (nl < 0) return -1; i = nl; continue; }
+    if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return i;
+  }
+  return -1;
+}
+
+interface Wrapped { start: number; inner: number; close: number; name: string }
+
+/** The innermost \name{...} among `names` whose argument contains [from, to]. */
+function enclosingCmd(s: string, from: number, to: number, names: string[]): Wrapped | null {
+  const re = new RegExp(`\\\\(${names.join('|')})\\s*\\{`, 'g');
+  let best: Wrapped | null = null;
+  const lo = Math.max(0, from - 4000);
+  re.lastIndex = lo;
+  for (let m = re.exec(s); m && m.index <= from; m = re.exec(s)) {
+    const open = m.index + m[0].length - 1;
+    if (open + 1 > from) continue;
+    const close = closeBrace(s, open);
+    if (close >= to && (!best || m.index > best.start)) best = { start: m.index, inner: open + 1, close, name: m[1] };
+  }
+  // A selection of the whole command, braces included, also counts.
+  if (!best) {
+    const m = new RegExp(`^\\\\(${names.join('|')})\\s*\\{`).exec(s.slice(from, to));
+    if (m) { const close = closeBrace(s, from + m[0].length - 1); if (close === to - 1) best = { start: from, inner: from + m[0].length, close, name: m[1] }; }
+  }
+  return best;
+}
+
+// ---------- inline formatting ----------
+
+export function inlineActive(state: EditorState, lang: Lang, kind: InlineKind): boolean {
+  const r = state.selection.main, s = state.doc.toString();
+  if (lang === 'tex') return !!enclosingCmd(s, r.from, r.to, TEX_CMD[kind]);
+  return !!typWrapped(s, r, kind);
+}
+
+function typWrapped(s: string, r: SelectionRange, kind: InlineKind): { from: number; to: number; a: number; b: number } | null {
+  const [o, c] = TYP_MARK[kind];
+  if (s.slice(r.from - o.length, r.from) === o && s.slice(r.to, r.to + c.length) === c) return { from: r.from - o.length, to: r.to + c.length, a: r.from, b: r.to };
+  const t = s.slice(r.from, r.to);
+  if (t.length > o.length + c.length && t.startsWith(o) && t.endsWith(c)) return { from: r.from, to: r.to, a: r.from + o.length, b: r.to - c.length };
+  // Cursor inside a short span on the same line: *bo|ld*
+  if (r.empty && o.length === 1) {
+    const line = s.lastIndexOf('\n', r.from - 1) + 1, end = s.indexOf('\n', r.from);
+    const L = s.slice(line, end < 0 ? s.length : end), p = r.from - line;
+    const left = L.lastIndexOf(o, p - 1), right = L.indexOf(c, p);
+    if (left >= 0 && right >= 0 && !L.slice(left + 1, right).includes(o)) {
+      // Only if the marker count before is odd, so we are really inside a span.
+      if ((L.slice(0, left + 1).split(o).length - 1) % 2 === 1) return { from: line + left, to: line + right + 1, a: line + left + 1, b: line + right };
+    }
+  }
+  return null;
+}
+
+/** Bold/italic/underline/monospace: unwrap if the selection is already formatted, otherwise wrap it. */
+export function toggleInline(view: EditorView, lang: Lang, kind: InlineKind): boolean {
+  const s = view.state.doc.toString();
+  view.dispatch(view.state.changeByRange((r) => {
+    if (lang === 'tex') {
+      const w = enclosingCmd(s, r.from, r.to, TEX_CMD[kind]);
+      if (w) {
+        const d = w.inner - w.start;
+        return { changes: [{ from: w.start, to: w.inner }, { from: w.close, to: w.close + 1 }],
+          range: EditorSelection.range(Math.max(w.start, r.from - d), Math.max(w.start, Math.min(r.to, w.close) - d)) };
+      }
+      const before = `\\${TEX_CMD[kind][0]}{`;
+      return { changes: [{ from: r.from, insert: before }, { from: r.to, insert: '}' }], range: EditorSelection.range(r.from + before.length, r.to + before.length) };
+    }
+    const w = typWrapped(s, r, kind);
+    const [o, c] = TYP_MARK[kind];
+    if (w) return { changes: [{ from: w.from, to: w.a }, { from: w.b, to: w.to }], range: EditorSelection.range(Math.max(w.from, r.from - (w.a - w.from)), Math.max(w.from, Math.min(r.to, w.b) - (w.a - w.from))) };
+    return { changes: [{ from: r.from, insert: o }, { from: r.to, insert: c }], range: EditorSelection.range(r.from + o.length, r.to + o.length) };
+  }), { scrollIntoView: true, userEvent: 'input.format' });
+  return true;
+}
+
+// ---------- links ----------
+
+export interface LinkInfo { from: number; to: number; url: string; text: string }
+
+/** The link under the selection (\href{url}{text}, \url{url}, #link("url")[text]) or the selected text. */
+export function linkAt(state: EditorState, lang: Lang): LinkInfo {
+  const r = state.selection.main, s = state.doc.toString();
+  if (lang === 'tex') {
+    const href = enclosingCmd(s, r.from, r.to, ['href']);
+    if (href && s[href.close + 1] === '{') {
+      const c2 = closeBrace(s, href.close + 1);
+      if (c2 > 0) return { from: href.start, to: c2 + 1, url: s.slice(href.inner, href.close), text: s.slice(href.close + 2, c2) };
+    }
+    // \href{url}{te|xt}: the cursor is in the second argument
+    const re = /\\href\s*\{/g;
+    re.lastIndex = Math.max(0, r.from - 2000);
+    for (let m = re.exec(s); m && m.index <= r.from; m = re.exec(s)) {
+      const c1 = closeBrace(s, m.index + m[0].length - 1);
+      if (c1 > 0 && s[c1 + 1] === '{') { const c2 = closeBrace(s, c1 + 1); if (c2 >= r.to && c1 < r.from) return { from: m.index, to: c2 + 1, url: s.slice(m.index + m[0].length, c1), text: s.slice(c1 + 2, c2) }; }
+    }
+    const url = enclosingCmd(s, r.from, r.to, ['url']);
+    if (url) return { from: url.start, to: url.close + 1, url: s.slice(url.inner, url.close), text: '' };
+  } else {
+    const re = /#link\("([^"]*)"\)(\[)?/g;
+    re.lastIndex = Math.max(0, r.from - 2000);
+    for (let m = re.exec(s); m && m.index <= r.from; m = re.exec(s)) {
+      let end = m.index + m[0].length, text = '';
+      if (m[2]) { const close = s.indexOf(']', end); if (close < 0) continue; text = s.slice(end, close); end = close + 1; }
+      if (end >= r.to) return { from: m.index, to: end, url: m[1], text };
+    }
+  }
+  const text = state.sliceDoc(r.from, r.to);
+  return { from: r.from, to: r.to, url: /^(https?:\/\/|www\.|mailto:)\S+$/.test(text) ? text : '', text: /^(https?:\/\/|mailto:)\S+$/.test(text) ? '' : text };
+}
+
+export function linkMarkup(lang: Lang, url: string, text: string): string {
+  if (lang === 'typ') return text && text !== url ? `#link("${url}")[${text}]` : `#link("${url}")`;
+  const u = url.replace(/([%#])/g, '\\$1');
+  return text && text !== url ? `\\href{${u}}{${text}}` : `\\url{${u}}`;
+}
+
+// ---------- paragraph styles ----------
+
+interface HeadLine { cmd: string; star: string; from: number; inner: number; close: number }
+
+function texHeading(line: string): HeadLine | null {
+  const m = /^(\s*)\\(chapter|section|subsection|subsubsection|paragraph|subparagraph)(\*?)\s*(\[[^\]]*\])?\s*\{/.exec(line);
+  if (!m) return null;
+  const close = closeBrace(line, m[0].length - 1);
+  if (close < 0) return null;
+  return { cmd: m[2], star: m[3], from: m[1].length, inner: m[0].length, close };
+}
+
+export function blockStyleAt(state: EditorState, lang: Lang): BlockStyle {
+  const line = state.doc.lineAt(state.selection.main.head).text;
+  if (lang === 'typ') {
+    const m = /^\s*(=+)\s/.exec(line);
+    if (!m) return 'p';
+    return (['section', 'subsection', 'subsubsection', 'paragraph'] as BlockStyle[])[Math.min(m[1].length, 4) - 1];
+  }
+  const h = texHeading(line);
+  if (!h) return 'p';
+  return h.cmd === 'subparagraph' ? 'paragraph' : (h.cmd as BlockStyle);
+}
+
+/** Turn the selected lines into a heading of the given level, or back into normal text. */
+export function setBlockStyle(view: EditorView, lang: Lang, style: BlockStyle): boolean {
+  const { state } = view;
+  const changes: ChangeSpec[] = [];
+  const seen = new Set<number>();
+  let cursor: number | null = null;
+  for (const r of state.selection.ranges) {
+    for (let n = state.doc.lineAt(r.from).number; n <= state.doc.lineAt(r.to).number; n++) {
+      if (seen.has(n)) continue;
+      seen.add(n);
+      const line = state.doc.line(n), text = line.text;
+      if (lang === 'typ') {
+        const m = /^(\s*)(=+\s+)?/.exec(text)!;
+        const lvl = TYP_LEVEL[style];
+        changes.push({ from: line.from + m[1].length, to: line.from + m[0].length, insert: lvl ? '='.repeat(lvl) + ' ' : '' });
+        continue;
+      }
+      const h = texHeading(text);
+      if (h) {
+        if (style === 'p') changes.push({ from: line.from + h.from, to: line.from + h.inner, insert: '' }, { from: line.from + h.close, to: line.from + h.close + 1, insert: '' });
+        else changes.push({ from: line.from + h.from + 1, to: line.from + h.from + 1 + h.cmd.length, insert: style });
+      } else if (style !== 'p') {
+        if (!text.trim() && seen.size === 1 && state.selection.ranges.length === 1) {
+          changes.push({ from: line.from, to: line.to, insert: `\\${style}{}` });
+          cursor = line.from + style.length + 2;
+        } else if (text.trim()) {
+          const lead = /^\s*/.exec(text)![0].length;
+          changes.push({ from: line.from + lead, insert: `\\${style}{` }, { from: line.to, insert: '}' });
+        }
+      }
+    }
+  }
+  if (!changes.length) return true;
+  const tr = state.update({ changes, userEvent: 'input.format' });
+  view.dispatch(cursor !== null ? { changes, selection: { anchor: cursor }, userEvent: 'input.format' } : { changes, selection: state.selection.map(tr.changes, 1), userEvent: 'input.format' });
+  return true;
+}
+
+// ---------- lists ----------
+
+const LIST_ENVS = 'itemize|enumerate|description';
+
+/** The innermost itemize/enumerate/description around `pos`. */
+export function enclosingList(s: string, pos: number): { kind: string; begin: number; beginEnd: number; end: number; endEnd: number } | null {
+  const re = new RegExp(`\\\\(begin|end)\\{(${LIST_ENVS})\\}`, 'g');
+  const stack: { kind: string; begin: number; beginEnd: number }[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(s)) && m.index < pos) {
+    if (m[1] === 'begin') stack.push({ kind: m[2], begin: m.index, beginEnd: m.index + m[0].length });
+    else stack.pop();
+  }
+  const top = stack[stack.length - 1];
+  if (!top) return null;
+  // find its \end
+  re.lastIndex = top.beginEnd;
+  let depth = 0;
+  while ((m = re.exec(s))) {
+    if (m[1] === 'begin') depth++;
+    else if (depth-- === 0) return m.index + m[0].length < pos ? null : { ...top, end: m.index, endEnd: m.index + m[0].length };
+  }
+  return null;
+}
+
+export function listKindAt(state: EditorState, lang: Lang): 'itemize' | 'enumerate' | null {
+  const pos = state.selection.main.head;
+  if (lang === 'typ') {
+    const t = state.doc.lineAt(pos).text;
+    return /^\s*-\s/.test(t) ? 'itemize' : /^\s*\+\s/.test(t) ? 'enumerate' : null;
+  }
+  const l = enclosingList(state.doc.toString(), pos);
+  return l?.kind === 'itemize' || l?.kind === 'enumerate' ? l.kind : null;
+}
+
+/** Bulleted/numbered list button: make a list from the selected lines, switch its kind, or remove it. */
+export function toggleList(view: EditorView, lang: Lang, kind: 'itemize' | 'enumerate'): boolean {
+  const { state } = view, s = state.doc.toString(), r = state.selection.main;
+  const first = state.doc.lineAt(r.from), last = state.doc.lineAt(r.to);
+  if (lang === 'typ') {
+    const mark = kind === 'itemize' ? '-' : '+';
+    const lines = [];
+    for (let n = first.number; n <= last.number; n++) lines.push(state.doc.line(n));
+    const all = lines.filter((l) => l.text.trim()).every((l) => new RegExp(`^\\s*\\${mark}\\s`).test(l.text));
+    const changes = lines.flatMap((l) => {
+      const m = /^(\s*)([-+]\s+)?/.exec(l.text)!;
+      if (!l.text.trim() && lines.length > 1) return [];
+      return [{ from: l.from + m[1].length, to: l.from + m[0].length, insert: all ? '' : mark + ' ' }];
+    });
+    view.dispatch({ changes, userEvent: 'input.format' });
+    return true;
+  }
+  const env = enclosingList(s, r.head);
+  if (env && (env.kind === 'itemize' || env.kind === 'enumerate')) {
+    if (env.kind !== kind) {
+      // Switch bullets <-> numbers
+      view.dispatch({ changes: [{ from: env.begin + 7, to: env.begin + 7 + env.kind.length, insert: kind }, { from: env.end + 5, to: env.end + 5 + env.kind.length, insert: kind }], userEvent: 'input.format' });
+      return true;
+    }
+    // Remove the list: drop \begin/\end lines and the \item markers of its own items.
+    const bl = state.doc.lineAt(env.begin), el = state.doc.lineAt(env.endEnd);
+    const inner = s.slice(env.beginEnd, env.end);
+    let depth = 0, out = '';
+    for (const part of inner.split(/(\\begin\{(?:itemize|enumerate|description)\}|\\end\{(?:itemize|enumerate|description)\}|\\item\b\s?)/)) {
+      if (/^\\begin\{/.test(part)) { depth++; out += part; } else if (/^\\end\{/.test(part)) { depth--; out += part; } else if (/^\\item\b/.test(part)) { if (depth > 0) out += part; } else out += part;
+    }
+    const before = s.slice(bl.from, env.begin).trim() ? s.slice(bl.from, env.begin) + '\n' : '';
+    const after = s.slice(env.endEnd, el.to).trim() ? '\n' + s.slice(env.endEnd, el.to) : '';
+    const body = out.split('\n').map((l) => l.replace(/^\s{2}/, '')).join('\n').replace(/^\s*\n/, '').replace(/\n\s*$/, '');
+    view.dispatch({ changes: { from: bl.from, to: el.to, insert: before + body + after }, selection: { anchor: bl.from + before.length }, userEvent: 'input.format' });
+    return true;
+  }
+  // New list from the selected lines (blank lines are skipped). An empty line starts an empty list.
+  const indent = /^\s*/.exec(first.text)![0];
+  const items: string[] = [];
+  for (let n = first.number; n <= last.number; n++) { const t = state.doc.line(n).text.trim(); if (t) items.push(t); }
+  const head = `${indent}\\begin{${kind}}\n`;
+  const body = (items.length ? items : ['']).map((t) => `${indent}  \\item ${t}`).join('\n');
+  const insert = `${head}${body}\n${indent}\\end{${kind}}`;
+  const cursor = items.length ? first.from + head.length + body.length : first.from + head.length + indent.length + 8;
+  view.dispatch({ changes: { from: first.from, to: last.to, insert }, selection: { anchor: cursor }, userEvent: 'input.format' });
+  return true;
+}
+
+/** Enter in a list item starts a new item; Enter on an empty item leaves the list (like Word/Docs). */
+export function listEnter(lang: () => Lang | null): KeyBinding {
+  return {
+    key: 'Enter',
+    run: (view) => {
+      const L = lang();
+      const { state } = view, r = state.selection.main;
+      if (!L || !r.empty || state.selection.ranges.length > 1) return false;
+      const line = state.doc.lineAt(r.head);
+      if (L === 'typ') {
+        const m = /^(\s*)([-+])\s(.*)$/.exec(line.text);
+        if (!m || r.head - line.from < m[1].length + 2) return false;
+        if (!m[3].trim()) { view.dispatch({ changes: { from: line.from, to: line.to, insert: '' }, userEvent: 'input' }); return true; }
+        const ins = `\n${m[1]}${m[2]} `;
+        view.dispatch({ changes: { from: r.head, insert: ins }, selection: { anchor: r.head + ins.length }, scrollIntoView: true, userEvent: 'input' });
+        return true;
+      }
+      const m = /^(\s*)\\item(\[[^\]]*\])?\s?(.*)$/.exec(line.text);
+      if (!m) return false;
+      const prefix = m[1].length + 5 + (m[2]?.length || 0);
+      if (r.head - line.from < prefix) return false;
+      const s = state.doc.toString();
+      const env = enclosingList(s, r.head);
+      if (!env) return false;
+      if (!m[3].trim() && !m[2]) {
+        // Empty item: if it is the last one, end the list and continue below it.
+        const endLine = state.doc.lineAt(env.end);
+        if (endLine.number === line.number + 1 && !s.slice(endLine.from, env.end).trim()) {
+          const nest = enclosingList(s, env.begin);
+          const after = endLine.to;
+          if (nest) {
+            // Nested list: the new item belongs to the outer list.
+            const outerIndent = /^\s*/.exec(state.doc.lineAt(nest.begin).text)![0] + '  ';
+            const ins = `\n${outerIndent}\\item `;
+            view.dispatch({ changes: [{ from: line.from - 1, to: line.to }, { from: after, insert: ins }], selection: { anchor: after - (line.to - line.from + 1) + ins.length }, userEvent: 'input' });
+          } else {
+            view.dispatch({ changes: [{ from: line.from - 1, to: line.to }, { from: after, insert: '\n' }], selection: { anchor: after - (line.to - line.from + 1) + 1 }, userEvent: 'input' });
+          }
+          return true;
+        }
+        return false;
+      }
+      const ins = `\n${m[1]}\\item `;
+      view.dispatch({ changes: { from: r.head, insert: ins }, selection: { anchor: r.head + ins.length }, scrollIntoView: true, userEvent: 'input' });
+      return true;
+    },
+  };
+}
+
+// ---------- tables ----------
+
+export interface TableRow { cells: string[]; spans: number[]; before: string; end: string }
+export interface TableModel {
+  env: string; envArg: string; spec: string; cols: string[]; bars: boolean;
+  rows: TableRow[]; after: string;
+  /** Range of the whole \begin{tabular}...\end{tabular} */
+  from: number; to: number; indent: string;
+  merged: boolean; simpleSpec: boolean;
+}
+
+const RULE = /^\s*((\\(hline|toprule|midrule|bottomrule|cline\{[^}]*\}|cmidrule(\([^)]*\))?\{[^}]*\}|addlinespace(\[[^\]]*\])?)\s*)+)/;
+
+/** Split at top-level occurrences of `sep` (not inside braces). */
+function splitTop(s: string, sep: '&' | '\\\\'): string[] {
+  const out: string[] = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '\\') {
+      if (sep === '\\\\' && s[i + 1] === '\\' && depth === 0) { out.push(s.slice(start, i)); start = i + 2; i++; continue; }
+      i++; continue;
+    }
+    if (c === '{') depth++;
+    else if (c === '}') depth--;
+    else if (c === sep && depth === 0) { out.push(s.slice(start, i)); start = i + 1; }
+  }
+  out.push(s.slice(start));
+  return out;
+}
+
+function parseSpec(spec: string): { cols: string[]; bars: boolean; simple: boolean } {
+  const cols: string[] = [];
+  let simple = true;
+  for (let i = 0; i < spec.length; i++) {
+    const c = spec[i];
+    if (/\s|\|/.test(c)) continue;
+    if (/[lcrX]/.test(c)) { cols.push(c); if (c === 'X') simple = false; continue; }
+    if (/[pmb]/.test(c) && spec[i + 1] === '{') { const e = closeBrace(spec, i + 1); cols.push(spec.slice(i, e + 1)); i = e; simple = false; continue; }
+    if (/[@!<>]/.test(c) && spec[i + 1] === '{') { i = closeBrace(spec, i + 1); simple = false; continue; }
+    if (c === '*' && spec[i + 1] === '{') {
+      const e1 = closeBrace(spec, i + 1), n = parseInt(spec.slice(i + 2, e1), 10);
+      const e2 = closeBrace(spec, e1 + 1);
+      const inner = parseSpec(spec.slice(e1 + 2, e2));
+      for (let k = 0; k < (n || 1); k++) cols.push(...inner.cols);
+      i = e2; simple = false; continue;
+    }
+    simple = false;
+  }
+  return { cols, bars: spec.includes('|'), simple };
+}
+
+/** The tabular (or tabularx/tabular*) around `pos`, or inside the table/figure float around it. */
+export function tableAt(s: string, pos: number): TableModel | null {
+  const re = /\\begin\{(tabular\*?|tabularx|longtable|array)\}/g;
+  let m: RegExpExecArray | null, best: { m: RegExpExecArray; end: number } | null = null;
+  while ((m = re.exec(s)) && m.index <= pos + 200) {
+    const endTag = `\\end{${m[1]}}`;
+    const end = s.indexOf(endTag, m.index);
+    if (end < 0) continue;
+    if (m.index <= pos && end + endTag.length >= pos) best = { m, end };
+  }
+  if (!best) {
+    // Cursor inside a table float but outside its tabular
+    const fl = /\\begin\{table\*?\}/g;
+    let f: RegExpExecArray | null;
+    while ((f = fl.exec(s)) && f.index <= pos) {
+      const e = s.indexOf('\\end{table', f.index);
+      if (e >= pos) { const t = /\\begin\{(tabular\*?|tabularx|longtable)\}/.exec(s.slice(f.index, e)); if (t) return tableAt(s, f.index + t.index + 1); }
+    }
+    return null;
+  }
+  const { m: bm, end } = best;
+  let i = bm.index + bm[0].length;
+  let envArg = '';
+  if (bm[1] === 'tabular*' || bm[1] === 'tabularx') { const c = closeBrace(s, s.indexOf('{', i)); envArg = s.slice(i, c + 1); i = c + 1; }
+  while (s[i] === '[') i = s.indexOf(']', i) + 1;
+  const so = s.indexOf('{', i);
+  if (so < 0 || s.slice(i, so).trim()) return null;
+  const sc = closeBrace(s, so);
+  if (sc < 0) return null;
+  const spec = s.slice(so + 1, sc);
+  const body = s.slice(sc + 1, end);
+  const parts = splitTop(body, '\\\\');
+  const rows: TableRow[] = [];
+  let merged = false;
+  for (let k = 0; k < parts.length; k++) {
+    let p = parts[k];
+    let endExtra = '';
+    if (k > 0) { const ex = /^(\*?\[[^\]]*\])/.exec(p); if (ex) { endExtra = ex[1]; p = p.slice(ex[1].length); rows[rows.length - 1].end = endExtra; } }
+    const lead = /^\s*/.exec(p)![0];
+    let rest = p.slice(lead.length);
+    let before = '';
+    for (let rm = RULE.exec(rest); rm; rm = RULE.exec(rest)) { before += rm[1].trim() + ' '; rest = rest.slice(rm[0].length).replace(/^\s*/, ''); }
+    before = before.trim();
+    if (k === parts.length - 1 && !rest.trim()) { rows.push({ cells: [], spans: [], before, end: '' }); break; }
+    const cells = splitTop(rest, '&').map((c) => c.trim());
+    const spans = cells.map((c) => { const mm = /^\\multicolumn\{(\d+)\}/.exec(c); if (mm) merged = true; if (/\\multirow/.test(c)) merged = true; return mm ? +mm[1] : 1; });
+    rows.push({ cells, spans, before, end: '' });
+  }
+  const tail = rows.length && !rows[rows.length - 1].cells.length ? rows.pop()! : null;
+  const { cols, bars, simple } = parseSpec(spec);
+  const lineStart = s.lastIndexOf('\n', bm.index - 1) + 1;
+  return {
+    env: bm[1], envArg, spec, cols, bars, rows, after: tail?.before || '',
+    from: bm.index, to: end + `\\end{${bm[1]}}`.length, indent: /^\s*/.exec(s.slice(lineStart, bm.index))![0],
+    merged, simpleSpec: simple,
+  };
+}
+
+export type Borders = 'keep' | 'none' | 'header' | 'all' | 'booktabs';
+
+export function detectBorders(t: TableModel): Borders {
+  const b = t.rows.map((r) => r.before);
+  if (!b.length) return 'header';
+  if (b.every((x) => !x) && !t.after) return 'none';
+  if (/toprule/.test(b[0]) && /bottomrule/.test(t.after)) return 'booktabs';
+  if (b.every((x) => x === '\\hline') && t.after === '\\hline') return 'all';
+  if (b[0] === '\\hline' && (b.length < 2 || b[1] === '\\hline') && b.slice(2).every((x) => !x) && t.after === '\\hline') return 'header';
+  return 'keep';
+}
+
+/** Write a (possibly edited) table back as LaTeX. Columns: alignment letters or p{..} tokens. */
+export function serializeTable(t: TableModel, borders: Borders): string {
+  const ind = t.indent + '  ';
+  let spec: string;
+  if (t.simpleSpec || t.cols.join('') !== parseSpec(t.spec).cols.join('')) spec = t.bars ? `|${t.cols.join('|')}|` : t.cols.join('');
+  else spec = t.spec;
+  const n = t.cols.length;
+  const rule = (i: number): string => {
+    if (borders === 'keep') return t.rows[i]?.before || '';
+    if (borders === 'none') return '';
+    if (borders === 'all') return '\\hline';
+    if (borders === 'header') return i <= 1 ? '\\hline' : '';
+    return i === 0 ? '\\toprule' : i === 1 ? '\\midrule' : '';
+  };
+  const last = borders === 'keep' ? t.after : borders === 'none' ? '' : borders === 'booktabs' ? '\\bottomrule' : '\\hline';
+  const lines: string[] = [];
+  t.rows.forEach((r, i) => {
+    const rb = rule(i);
+    if (rb) lines.push(ind + rb);
+    const used = r.spans.reduce((a, b) => a + b, 0);
+    const cells = used < n ? [...r.cells, ...Array(n - used).fill('')] : r.cells;
+    lines.push(ind + cells.join(' & ') + ' \\\\' + r.end);
+  });
+  if (last) lines.push(ind + last);
+  return `\\begin{${t.env}}${t.envArg}{${spec}}\n${lines.join('\n')}\n${t.indent}\\end{${t.env}}`;
+}
+
+export function newTable(rows: number, cols: number): TableModel {
+  return {
+    env: 'tabular', envArg: '', spec: 'l'.repeat(cols), cols: Array(cols).fill('l'), bars: false,
+    rows: Array.from({ length: rows }, () => ({ cells: Array(cols).fill(''), spans: Array(cols).fill(1), before: '', end: '' })),
+    after: '', from: -1, to: -1, indent: '  ', merged: false, simpleSpec: true,
+  };
+}
+
+export function typstTable(t: TableModel, borders: Borders): string {
+  const al = t.cols.map((c) => (c[0] === 'c' ? 'center' : c[0] === 'r' ? 'right' : 'left'));
+  const head = borders !== 'none';
+  const lines = [`columns: ${t.cols.length},`, `align: (${al.join(', ')},),`,
+    `stroke: ${borders === 'none' ? 'none' : borders === 'all' ? '0.5pt' : '(x, y) => if y <= 1 { (top: 0.5pt) }'},`];
+  t.rows.forEach((r, i) => lines.push(r.cells.map((c) => (i === 0 && head && c.trim() ? `[*${c}*]` : `[${c}]`)).join(', ') + ','));
+  if (borders === 'header' || borders === 'booktabs') lines.push('table.hline(),');
+  return `table(\n${lines.map((l) => '    ' + l).join('\n')}\n  )`;
+}

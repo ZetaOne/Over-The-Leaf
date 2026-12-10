@@ -112,6 +112,31 @@ the exact source line, and **→ PDF** highlights the exact spot. Both work acro
 
 ### Visual mode and track changes
 
+**Editing like a word processor.** The bar above the text works like Word or Google Docs, and
+writes ordinary LaTeX (or Typst) for you:
+
+- **Paragraph style** menu (*Normal text*, *Heading 1–4*, plus *Chapter* in books and theses).
+  It shows the style of the line you're on.
+- **B / I / U / T** turn bold, italic, underline and monospace on and off; the buttons light up
+  when the cursor is inside formatted text. **🔗** adds or edits a link.
+- **Bulleted and numbered lists** are made from the selected lines. Enter starts the next item;
+  Enter on an empty item ends the list (or steps out of a nested one). Click the button again to
+  switch between bullets and numbers, or to remove the list.
+- **Images**: drag a picture into the text or paste it (Ctrl+V). It's saved in `figures/` and a
+  figure with its caption selected is inserted; GIF, WebP and SVG are converted to PNG for
+  LaTeX. **🖼** opens a picker with thumbnails, upload, caption and size.
+- **Tables**: **▦** opens a grid editor: type in cells, Tab to the next one (Tab in the last cell
+  adds a row), add or delete rows and columns, choose alignment and lines (including
+  publication-style *booktabs*). With the cursor in an existing table, or with **▦ Edit table**
+  in visual mode, it edits that table and keeps merged cells as written.
+- **📚 Citations**: search your `.bib` by author, title or year, tick several to cite them
+  together, or paste a BibTeX entry from Google Scholar, Zotero or doi.org to add it.
+- **🏷 Cross-references**: search figures, tables, equations and sections by caption or title;
+  `Fig.~\ref{…}` and friends are written for you.
+
+Missing packages (`graphicx`, `hyperref`, `booktabs`) and a bibliography are added to the main
+file when a feature needs them, with a note saying so.
+
 Two buttons in the editor toolbar:
 
 - **👁 Visual** draws LaTeX the way it will look, while the file stays plain LaTeX:
@@ -171,7 +196,11 @@ GitHub Light, Sepia and High Contrast. **◐** in the PDF toolbar gives a dark P
 |---|---|
 | Ctrl+S / Ctrl+Enter | Compile |
 | Ctrl+K (dashboard) | Search projects, templates and actions |
-| Ctrl+B / Ctrl+I | Bold / italic (LaTeX or Typst syntax) |
+| Ctrl+B / Ctrl+I / Ctrl+U | Bold / italic / underline, on and off (LaTeX or Typst syntax) |
+| Ctrl+K (editor) | Insert or edit a link |
+| Ctrl+Alt+0 … 4 | Normal text, Heading 1 … 4 |
+| Ctrl+Shift+8 / Ctrl+Shift+7 | Bulleted / numbered list |
+| Enter in a list | Next item; on an empty item, end the list |
 | Ctrl+/ | Comment or uncomment lines |
 | Ctrl+F | Find and replace |
 | Ctrl+Alt+→ | Jump from the source to the PDF (SyncTeX) |

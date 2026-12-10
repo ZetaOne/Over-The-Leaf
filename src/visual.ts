@@ -11,7 +11,7 @@ let katexLoading: Promise<Katex> | null = null;
 const loadKatex = () => (katexLoading ||= Promise.all([import('katex'), import('katex/dist/katex.min.css')]).then(([m]) => (katex = m.default)));
 
 interface Tok {
-  kind: 'heading' | 'fmt' | 'item' | 'env' | 'imath' | 'dmath' | 'image' | 'chip' | 'title';
+  kind: 'heading' | 'fmt' | 'item' | 'env' | 'imath' | 'dmath' | 'image' | 'chip' | 'title' | 'tablebtn';
   from: number; to: number;
   /** Inner content range (heading, fmt, title) */
   a?: number; b?: number;
@@ -113,6 +113,7 @@ function scan(doc: Text) {
           i = close + endTag.length; continue;
         }
       }
+      if (name === 'begin' && /^(tabular\*?|tabularx|longtable)$/.test(env[1])) toks.push({ kind: 'tablebtn', from: i, to: i });
       if (LISTS.test(env[1])) {
         if (name === 'begin') lists.push({ kind: env[1], n: 0 }); else lists.pop();
         toks.push({ kind: 'env', from: i, to: envEnd });
@@ -250,8 +251,22 @@ class ImageWidget extends WidgetType {
   ignoreEvent() { return false; }
 }
 
+class TableButton extends WidgetType {
+  constructor(readonly pos: number, readonly onEdit?: (pos: number) => void) { super(); }
+  eq(o: TableButton) { return o.pos === this.pos; }
+  toDOM() {
+    const b = document.createElement('button');
+    b.className = 'cm-vis-tablebtn';
+    b.textContent = '▦ Edit table';
+    b.title = 'Edit this table in a grid';
+    b.onmousedown = (e) => { e.preventDefault(); e.stopPropagation(); this.onEdit?.(this.pos); };
+    return b;
+  }
+  ignoreEvent() { return true; }
+}
+
 // ---------- decorations ----------
-function build(state: EditorState, fileUrl: (p: string) => string | null): DecorationSet {
+function build(state: EditorState, fileUrl: (p: string) => string | null, onEditTable?: (pos: number) => void): DecorationSet {
   const { toks, macros } = scan(state.doc);
   const sel = state.selection.ranges;
   const touched = (from: number, to: number) => sel.some((r) => r.from <= to && r.to >= from);
@@ -294,6 +309,9 @@ function build(state: EditorState, fileUrl: (p: string) => string | null): Decor
       case 'image':
         if (!raw) out.push(Decoration.replace({ widget: new ImageWidget(t.path!, resolveImage(t.path!, fileUrl)) }).range(t.from, t.to));
         break;
+      case 'tablebtn':
+        if (onEditTable) out.push(Decoration.widget({ widget: new TableButton(t.from, onEditTable), side: 1 }).range(state.doc.lineAt(t.from).to));
+        break;
       case 'chip':
         if (!raw) out.push(Decoration.replace({ widget: new TextWidget(t.label!, `cm-vis-chip ${t.cls}`) }).range(t.from, t.to));
         break;
@@ -333,15 +351,17 @@ const theme = EditorView.baseTheme({
   '.cm-vis-label': { opacity: '0.6', fontSize: '0.78em', background: 'color-mix(in srgb, currentColor 7%, transparent)' },
   '.cm-vis-caption': { fontStyle: 'italic', opacity: '0.9' },
   '.cm-vis-footnote': { fontSize: '0.85em', opacity: '0.8', verticalAlign: '0.15em' },
+  '.cm-vis-tablebtn': { marginLeft: '10px', font: '12px var(--font-ui, system-ui, sans-serif)', padding: '1px 8px', borderRadius: '10px', cursor: 'pointer',
+    border: '1px solid color-mix(in srgb, var(--accent, #3b82f6) 45%, transparent)', background: 'color-mix(in srgb, var(--accent, #3b82f6) 12%, transparent)', color: 'inherit', opacity: '1' },
   '.cm-vis-url': { color: 'var(--accent, #3b82f6)', textDecoration: 'underline' },
   '&.cm-visual .cm-content': { fontFamily: 'var(--font-ui, system-ui, -apple-system, "Segoe UI", sans-serif)' },
 });
 
-export function visualMode(opts: { fileUrl: (path: string) => string | null }): Extension {
+export function visualMode(opts: { fileUrl: (path: string) => string | null; onEditTable?: (pos: number) => void }): Extension {
   loadKatex();
   const field = StateField.define<DecorationSet>({
-    create: (s) => build(s, opts.fileUrl),
-    update: (deco, tr) => (tr.docChanged || tr.selection || tr.effects.length ? build(tr.state, opts.fileUrl) : deco),
+    create: (s) => build(s, opts.fileUrl, opts.onEditTable),
+    update: (deco, tr) => (tr.docChanged || tr.selection || tr.effects.length ? build(tr.state, opts.fileUrl, opts.onEditTable) : deco),
     provide: (f) => EditorView.decorations.from(f),
   });
   return [field, theme, EditorView.editorAttributes.of({ class: 'cm-visual' })];

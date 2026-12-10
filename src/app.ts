@@ -12,6 +12,7 @@ import { compile as runCompile, forgetAux, initEngine, engineReady, type Compile
 import { CollabSession } from './collab';
 import { FolderSync, ensurePermission } from './localfolder';
 import * as T from './texttools';
+import * as RE from './richedit';
 import { CHANGES_PATH, parseTrackData, trackEdit, type Change, type TrackData } from './track';
 import { h, $, modal, promptDialog, confirmDialog, toast, menu, debounce, download } from './ui/dom';
 import { THEMES } from './themes';
@@ -213,6 +214,7 @@ export class App {
     this.applyDiagnosticsToEditor();
     this.refreshCommentMarkers();
     this.applyTrackToEditor();
+    this.refreshFormatBar();
   }
 
   private showFile(path: string | null) {
@@ -613,29 +615,40 @@ export class App {
       h('div', { class: 'outline' }, h('div', { class: 'pane-head' }, h('span', { class: 'title' }, 'Outline')), this.outlineEl),
     );
 
-    const fmt = (label: string, title: string, fn: () => void, cls = '') => h('button', { class: `icon-btn fmt-btn ${cls}`, title, onclick: fn }, label);
-    // Same buttons for both languages: LaTeX markup in .tex files, Typst markup in .typ files.
-    const W = (tex: [string, string], typ: [string, string]) => () => (this.current?.endsWith('.typ') ? this.editor.wrap(...typ) : this.editor.wrap(...tex));
+    const fmt = (label: string, title: string, fn: () => void, cls = '', key?: string) => {
+      const b = h('button', { class: `icon-btn fmt-btn ${cls}`, title, onmousedown: (e: Event) => e.preventDefault(), onclick: fn }, label);
+      if (key) this.fmtButtons[key] = b;
+      return b;
+    };
+    const isTyp = () => !!this.current?.endsWith('.typ');
+    this.styleBtn = h('button', { class: 'icon-btn style-picker', title: 'Paragraph style (Ctrl+Alt+0 … 4)', onmousedown: (e: Event) => e.preventDefault(), onclick: (e: Event) => this.styleMenu(e.currentTarget as HTMLElement) }, 'Normal text', h('span', { class: 'caret' }, '▾'));
+    this.fmtBar = h('div', { class: 'fmt-bar' },
+      fmt('↶', 'Undo (Ctrl+Z)', () => this.editor.undo()),
+      fmt('↷', 'Redo (Ctrl+Shift+Z)', () => this.editor.redo()),
+      h('span', { class: 'vsep' }),
+      this.styleBtn,
+      h('span', { class: 'vsep' }),
+      fmt('B', 'Bold (Ctrl+B)', () => this.editor.toggleFormat('bold'), 'b', 'bold'),
+      fmt('I', 'Italic (Ctrl+I)', () => this.editor.toggleFormat('italic'), 'i', 'italic'),
+      fmt('U', 'Underline (Ctrl+U)', () => this.editor.toggleFormat('underline'), 'u', 'underline'),
+      fmt('T', 'Monospace / code', () => this.editor.toggleFormat('mono'), 'tt', 'mono'),
+      fmt('🔗', 'Link (Ctrl+K)', () => this.linkDialog(), '', 'link'),
+      h('span', { class: 'vsep' }),
+      fmt('•≡', 'Bulleted list (Ctrl+Shift+8)', () => this.editor.list('itemize'), '', 'itemize'),
+      fmt('1≡', 'Numbered list (Ctrl+Shift+7)', () => this.editor.list('enumerate'), '', 'enumerate'),
+      h('span', { class: 'vsep' }),
+      fmt('∑', 'Inline maths', () => this.editor.wrap('$', '$')),
+      fmt('∫∫', 'Display maths', () => (isTyp() ? this.editor.wrap('$ ', ' $') : this.editor.wrap('\\begin{equation}\n  ', '\n\\end{equation}'))),
+      fmt('Ω', 'Symbol palette', () => this.symbolPalette()),
+      h('span', { class: 'vsep' }),
+      fmt('🖼', 'Insert image (or drag/paste an image into the text)', () => this.insertFigure(), 'labelled', 'image'),
+      fmt('▦', 'Insert or edit a table', () => this.tableEditor(), 'labelled', 'table'),
+      fmt('📚', 'Insert citation', () => this.citePicker(), 'labelled', 'cite'),
+      fmt('🏷', 'Insert cross-reference', () => this.refPicker(), 'labelled', 'ref'),
+      fmt('⇆', 'Format Typst code (Shift+Alt+F)', () => (isTyp() ? this.editor.formatTypst() : toast('Formatting is available for Typst (.typ) files', 'info')), '', 'typfmt'),
+    );
     const editorPane = h('div', { class: 'pane editor-pane' },
       h('div', { class: 'pane-head' },
-        fmt('B', 'Bold (Ctrl+B)', W(['\\textbf{', '}'], ['*', '*']), 'b'),
-        fmt('I', 'Italic (Ctrl+I)', W(['\\textit{', '}'], ['_', '_'])),
-        fmt('T', 'Monospace', W(['\\texttt{', '}'], ['`', '`'])),
-        h('span', { class: 'vsep' }),
-        fmt('H§', 'Section', W(['\\section{', '}'], ['= ', ''])),
-        fmt('H²', 'Subsection', W(['\\subsection{', '}'], ['== ', ''])),
-        h('span', { class: 'vsep' }),
-        fmt('∑', 'Inline maths', W(['$', '$'], ['$', '$'])),
-        fmt('∫∫', 'Display maths', W(['\\begin{equation}\n  ', '\n\\end{equation}'], ['$ ', ' $'])),
-        fmt('Ω', 'Symbol palette', () => this.symbolPalette()),
-        h('span', { class: 'vsep' }),
-        fmt('•≡', 'Bulleted list', W(['\\begin{itemize}\n  \\item ', '\n\\end{itemize}'], ['- ', ''])),
-        fmt('1≡', 'Numbered list', W(['\\begin{enumerate}\n  \\item ', '\n\\end{enumerate}'], ['+ ', ''])),
-        fmt('🖼', 'Insert figure', () => this.insertFigure()),
-        fmt('▦', 'Insert table', () => this.insertTable()),
-        fmt('🔗', 'Insert reference/citation', () => this.insertRef()),
-        fmt('⇆', 'Format Typst code (Shift+Alt+F)', () => (this.current?.endsWith('.typ') ? this.editor.formatTypst() : toast('Formatting is available for Typst (.typ) files', 'info'))),
-        h('span', { class: 'vsep' }),
         fmt('💬', 'Comment on this line', () => this.commentOnLine()),
         fmt('🔍', 'Find & replace (Ctrl+F)', () => this.editor.search()),
         h('span', { class: 'vsep' }),
@@ -644,6 +657,7 @@ export class App {
         h('span', { class: 'grow' }),
         h('button', { class: 'icon-btn', title: 'Go to PDF location (SyncTeX) — Ctrl+Alt+→', onclick: () => this.syncToPdf() }, '→ PDF'),
       ),
+      this.fmtBar,
       this.editorHost, this.binaryHost, this.edStatus,
     );
 
@@ -680,7 +694,10 @@ export class App {
       files: () => [...this.files.keys()],
     });
     this.editor.onChange = (path, content) => { this.setFile(path, content, 'editor'); this.updateEditorStatus(); };
-    this.editor.onCursor = () => { this.updateEditorStatus(); this.highlightOutline(); };
+    this.editor.onCursor = () => { this.updateEditorStatus(); this.highlightOutline(); this.refreshFormatBar(); };
+    this.editor.onLink = () => this.linkDialog();
+    this.editor.onFiles = (files) => this.insertImages(files);
+    this.editor.onEditTable = (pos) => this.tableEditor(pos);
     this.editor.onNotice = (msg) => toast(msg, 'info');
     this.editor.fileUrl = (p) => this.fileUrl(p);
     this.editor.setVisual(settings.get().visualMode);
@@ -695,6 +712,25 @@ export class App {
 
   private visualBtn?: HTMLElement;
   private trackBtn?: HTMLElement;
+  private fmtBar?: HTMLElement;
+  private styleBtn?: HTMLElement;
+  private fmtButtons: Record<string, HTMLElement> = {};
+  private fmtFrame = 0;
+  /** Show which formatting is active at the cursor, like Word's ribbon. */
+  refreshFormatBar() {
+    cancelAnimationFrame(this.fmtFrame);
+    this.fmtFrame = requestAnimationFrame(() => {
+      if (!this.fmtBar || !this.editor) return;
+      const st = this.editor.formatState();
+      this.fmtBar.classList.toggle('disabled', !st);
+      this.fmtButtons.typfmt?.classList.toggle('hidden', !this.current?.endsWith('.typ'));
+      if (!st) return;
+      for (const k of ['bold', 'italic', 'underline', 'mono'] as const) this.fmtButtons[k]?.classList.toggle('active', st[k]);
+      this.fmtButtons.itemize?.classList.toggle('active', st.list === 'itemize');
+      this.fmtButtons.enumerate?.classList.toggle('active', st.list === 'enumerate');
+      this.styleBtn!.firstChild!.textContent = RE.STYLE_LABEL[st.style];
+    });
+  }
   private pendingTrack = new Map<string, Change[]>();
   private saveTrackSoon = (path: string, list: Change[]) => { this.pendingTrack.set(path, list); this.flushTrack(); this.updateEditorStatus(); if (this.drawer === 'comments') this.refreshDrawerSoon(); };
   private flushTrack = debounce(() => { for (const [p, l] of this.pendingTrack) this.saveTrack(p, l); this.pendingTrack.clear(); }, 500);
@@ -981,59 +1017,409 @@ export class App {
     });
   }
 
-  private insertFigure() {
-    const imgs = [...this.files.keys()].filter((f) => /\.(png|jpe?g|pdf|eps|svg)$/i.test(f));
-    const sel = h('select', { class: 'input' }, h('option', { value: '' }, '(placeholder)'), imgs.map((i) => h('option', { value: i }, i)));
-    const cap = h('input', { class: 'input', value: 'Caption' });
-    const label = h('input', { class: 'input', value: 'fig:my-figure' });
-    const width = h('input', { class: 'input', value: '0.8\\linewidth' });
-    modal('Insert figure', h('div', null,
-      h('label', { class: 'field' }, h('span', null, 'Image (upload images via the file tree first)'), sel),
-      h('label', { class: 'field' }, h('span', null, 'Caption'), cap),
-      h('label', { class: 'field' }, h('span', null, 'Label'), label),
-      h('label', { class: 'field' }, h('span', null, 'Width'), width)), [
-      { label: 'Cancel' },
-      { label: 'Insert', primary: true, onClick: () => this.editor.insert(this.current?.endsWith('.typ')
-        ? `#figure(\n  image("${sel.value || 'figure.png'}", width: ${/^[\d.]+\\(line|text)width$/.test(width.value) ? `${Math.round(parseFloat(width.value) * 100) || 80}%` : '80%'}),\n  caption: [${cap.value}],\n) <${label.value.replace(/[^\w:.-]/g, '-')}>\n`
-        : `\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=${width.value}]{${sel.value || 'example-image'}}\n  \\caption{${cap.value}}\n  \\label{${label.value}}\n\\end{figure}\n`) },
-    ]);
+  // ---------- Word-style editing ----------
+  private styleMenu(anchor: HTMLElement) {
+    const st = this.editor.formatState();
+    if (!st) return toast('Styles apply to .tex and .typ files', 'info');
+    const typ = this.current?.endsWith('.typ');
+    const main = this.files.get(this.project?.mainFile || '');
+    const chapters = !typ && typeof main === 'string' && /\\documentclass(\[[^\]]*\])?\{(book|report|memoir|scrbook|scrreprt|[\w-]*thesis[\w-]*)\}|\\chapter\b/.test(main);
+    const styles: RE.BlockStyle[] = ['p', ...(chapters ? ['chapter' as const] : []), 'section', 'subsection', 'subsubsection', 'paragraph'];
+    const cmd = (x: RE.BlockStyle) => (x === 'p' ? '' : typ ? ` · ${'='.repeat({ chapter: 1, section: 1, subsection: 2, subsubsection: 3, paragraph: 4 }[x])}` : ` · \\${x}`);
+    const key = (x: RE.BlockStyle) => ({ p: 'Ctrl+Alt+0', chapter: '', section: 'Ctrl+Alt+1', subsection: 'Ctrl+Alt+2', subsubsection: 'Ctrl+Alt+3', paragraph: 'Ctrl+Alt+4' }[x]);
+    menu(anchor, styles.map((x) => ({ label: `${x === st.style ? '✓ ' : '\u2003'}${RE.STYLE_LABEL[x]}${cmd(x)}${key(x) ? `   (${key(x)})` : ''}`, onClick: () => this.editor.setStyle(x) })));
   }
 
-  private insertTable() {
-    const rows = h('input', { class: 'input', type: 'number', value: '3', min: '1' });
-    const cols = h('input', { class: 'input', type: 'number', value: '3', min: '1' });
-    modal('Insert table', h('div', { class: 'row' }, h('label', { class: 'field grow' }, h('span', null, 'Rows'), rows), h('label', { class: 'field grow' }, h('span', null, 'Columns'), cols)), [
+  /** Insert text on its own line(s) at the cursor; `select` picks a range inside it afterwards. */
+  private insertBlock(text: string, select?: [number, number]) {
+    const doc = this.editor.doc, pos = this.editor.cursor;
+    const ls = doc.lastIndexOf('\n', pos - 1) + 1, le = doc.indexOf('\n', pos) < 0 ? doc.length : doc.indexOf('\n', pos);
+    if (!doc.slice(ls, le).trim()) this.editor.replaceRange(ls, le, text, select);
+    // At the start of a line: put it above that line (e.g. above \end{document}); otherwise below.
+    else if (!doc.slice(ls, pos).trim()) this.editor.replaceRange(ls, ls, text + '\n', select);
+    else this.editor.replaceRange(le, le, '\n' + text, select && [select[0] + 1, select[1] + 1]);
+  }
+
+  /** Add \usepackage{pkg} to the main file's preamble if no file in the project loads it yet. */
+  private ensurePackage(pkg: string) {
+    if (!this.project || this.current?.endsWith('.typ')) return;
+    const loads = new RegExp(`\\\\(usepackage|RequirePackage)\\s*(\\[[^\\]]*\\])?\\s*\\{[^}]*\\b${pkg}\\b[^}]*\\}`);
+    for (const [p, c] of this.files) if (typeof c === 'string' && /\.(tex|sty|cls)$/.test(p) && loads.test(c)) return;
+    const mainPath = this.project.mainFile;
+    const main = this.files.get(mainPath);
+    if (typeof main !== 'string') return;
+    const at = main.search(/^[ \t]*\\begin\{document\}/m);
+    if (at < 0) return;
+    const line = `\\usepackage{${pkg}}\n`;
+    if (mainPath === this.current) this.editor.insertAt(at, line);
+    else this.setFile(mainPath, main.slice(0, at) + line + main.slice(at), 'ui');
+    toast(`Added \\usepackage{${pkg}} to ${mainPath}`, 'info');
+  }
+
+  private linkDialog() {
+    const L = this.editor.lang;
+    const cur = this.editor.linkAt();
+    if (!L || !cur) return toast('Links can be added in .tex and .typ files', 'info');
+    const text = h('input', { class: 'input', value: cur.text, placeholder: 'Text to show (optional)' });
+    const url = h('input', { class: 'input', value: cur.url, placeholder: 'https://…' });
+    const ok = () => {
+      let u = url.value.trim();
+      if (!u) { toast('Enter a web address', 'error'); return false; }
+      if (!/^[a-z]+:/i.test(u)) u = /@/.test(u) && !/\//.test(u) ? `mailto:${u}` : `https://${u}`;
+      this.editor.replaceRange(cur.from, cur.to, RE.linkMarkup(L, u, text.value.trim()));
+      if (L === 'tex') this.ensurePackage('hyperref');
+      m.close();
+      return true;
+    };
+    const enter = (e: KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); ok(); } };
+    text.onkeydown = enter; url.onkeydown = enter;
+    const m = modal(cur.url ? 'Edit link' : 'Insert link', h('div', null,
+      h('label', { class: 'field' }, h('span', null, 'Text'), text),
+      h('label', { class: 'field' }, h('span', null, 'Link to'), url)), [
+      ...(cur.url ? [{ label: 'Remove link', onClick: () => { this.editor.replaceRange(cur.from, cur.to, cur.text || cur.url); } }] : []),
+      { label: 'Cancel' },
+      { label: cur.url ? 'Update' : 'Insert', primary: true, onClick: ok },
+    ]);
+    setTimeout(() => (cur.text && !cur.url ? url : text).focus(), 30);
+  }
+
+  // ---------- images ----------
+  private imageDir() {
+    for (const d of ['figures', 'images', 'img', 'figs', 'fig', 'graphics']) if ([...this.files.keys()].some((p) => p.startsWith(d + '/'))) return d;
+    return 'figures';
+  }
+
+  /** Save an uploaded/pasted/dropped image into the project; LaTeX gets PNG for formats it can't read. */
+  private async saveImage(f: File): Promise<string> {
+    let name = f.name && f.name !== 'image.png' ? f.name : `pasted-${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace('svg+xml', 'svg')}`;
+    name = name.replace(/\s+/g, '-').replace(/[^\w.-]/g, '');
+    let data = new Uint8Array(await f.arrayBuffer());
+    if (!this.current?.endsWith('.typ') && /\.(gif|webp|svg|bmp)$/i.test(name)) {
+      // pdfLaTeX/XeLaTeX can't include these: convert to PNG in the browser.
+      const url = URL.createObjectURL(f);
+      const img = new Image();
+      await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+      const scale = /\.svg$/i.test(name) ? 2 : 1;
+      const c = document.createElement('canvas');
+      c.width = (img.naturalWidth || 800) * scale; c.height = (img.naturalHeight || 600) * scale;
+      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      const blob: Blob = await new Promise((res) => c.toBlob((b) => res(b!), 'image/png'));
+      data = new Uint8Array(await blob.arrayBuffer());
+      name = name.replace(/\.\w+$/, '.png');
+    }
+    const dir = this.imageDir();
+    let path = `${dir}/${name}`;
+    for (let i = 2; this.files.has(path); i++) path = `${dir}/${name.replace(/(\.\w+)$/, `-${i}$1`)}`;
+    this.setFile(path, data, 'ui');
+    return path;
+  }
+
+  private figureMarkup(path: string, caption: string, label: string, widthPct: number) {
+    if (this.current?.endsWith('.typ')) {
+      const p = this.current.includes('/') ? '/' + path : path;
+      const text = `#figure(\n  image("${p}", width: ${widthPct}%),\n  caption: [${caption}],\n) <${label}>`;
+      const at = text.indexOf(`[${caption}]`) + 1;
+      return { text, sel: [at, at + caption.length] as [number, number] };
+    }
+    const w = widthPct >= 100 ? '\\linewidth' : `${(widthPct / 100).toFixed(2).replace(/0$/, '')}\\linewidth`;
+    const text = `\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=${w}]{${path}}\n  \\caption{${caption}}\n  \\label{${label}}\n\\end{figure}`;
+    const at = text.indexOf(`\\caption{`) + 9;
+    return { text, sel: [at, at + caption.length] as [number, number] };
+  }
+
+  private labelFor(prefix: string, path: string) {
+    const base = path.split('/').pop()!.replace(/\.\w+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'figure';
+    const taken = new Set(T.labels(this.fileRecord()));
+    let l = `${prefix}:${base}`;
+    for (let i = 2; taken.has(l); i++) l = `${prefix}:${base}-${i}`;
+    return l;
+  }
+
+  /** Images dropped or pasted into the text: save them and insert a figure for each, caption selected. */
+  private async insertImages(files: File[]) {
+    if (!this.editor.lang) return;
+    const paths: string[] = [];
+    for (const f of files) {
+      try { paths.push(await this.saveImage(f)); } catch { toast(`Couldn't read ${f.name || 'the pasted image'}`, 'error'); }
+    }
+    if (!paths.length) return;
+    const blocks = paths.map((p) => this.figureMarkup(p, 'Caption', this.labelFor('fig', p), 80));
+    const text = blocks.map((b) => b.text).join('\n\n');
+    this.insertBlock(text, blocks[0].sel);
+    this.ensurePackage('graphicx');
+    toast(`Added ${paths.join(', ')} — type the caption`, 'success');
+  }
+
+  private insertFigure() {
+    if (!this.editor.lang) return toast('Figures can be added in .tex and .typ files', 'info');
+    const isImg = (f: string) => /\.(png|jpe?g|pdf|eps|svg|gif|webp)$/i.test(f);
+    let chosen = '';
+    const grid = h('div', { class: 'img-pick' });
+    const cap = h('input', { class: 'input', value: '', placeholder: 'Describe the figure' });
+    const label = h('input', { class: 'input', value: '' });
+    const width = h('input', { type: 'range', min: '20', max: '100', step: '5', value: '80' });
+    const wlabel = h('span', { class: 'small muted' }, '80% of the text width');
+    width.oninput = () => (wlabel.textContent = `${width.value}% of the text width`);
+    const draw = () => {
+      const imgs = [...this.files.keys()].filter(isImg).sort();
+      grid.replaceChildren(...imgs.map((p) => {
+        const url = this.fileUrl(p);
+        return h('button', { class: `img-tile ${p === chosen ? 'sel' : ''}`, title: p, onclick: () => { chosen = p; if (!label.value || label.dataset.auto) { label.value = this.labelFor('fig', p); label.dataset.auto = '1'; } draw(); } },
+          url && !/\.(pdf|eps)$/i.test(p) ? h('img', { src: url, alt: '' }) : h('span', { class: 'img-ph' }, p.split('.').pop()!.toUpperCase()),
+          h('span', { class: 'img-name' }, p.split('/').pop()!));
+      }), h('button', { class: 'img-tile upload', onclick: () => {
+        const input = h('input', { type: 'file', accept: 'image/*,.pdf,.eps', onchange: async () => {
+          const f = input.files?.[0];
+          if (!f) return;
+          chosen = await this.saveImage(f);
+          label.value = this.labelFor('fig', chosen); label.dataset.auto = '1';
+          draw();
+        } });
+        input.click();
+      } }, h('span', { class: 'img-ph' }, '⤒'), h('span', { class: 'img-name' }, 'Upload from computer…')));
+    };
+    draw();
+    label.oninput = () => delete label.dataset.auto;
+    const m = modal('Insert figure', h('div', null,
+      h('div', { class: 'small muted', style: 'margin-bottom:6px' }, 'Pick an image, or upload one. Tip: you can also drag or paste an image straight into the text.'),
+      grid,
+      h('label', { class: 'field' }, h('span', null, 'Caption'), cap),
+      h('div', { class: 'row' }, h('label', { class: 'field grow' }, h('span', null, 'Label (for cross-references)'), label),
+        h('label', { class: 'field grow' }, h('span', null, 'Size'), width, wlabel))), [
       { label: 'Cancel' },
       { label: 'Insert', primary: true, onClick: () => {
-        const r = Math.max(1, +rows.value), c = Math.max(1, +cols.value);
-        const line = (cells: string[]) => '    ' + cells.join(' & ') + ' \\\\';
-        const body = [line(Array.from({ length: c }, (_, i) => `Header ${i + 1}`)), '    \\hline',
-          ...Array.from({ length: r - 1 }, (_, ri) => line(Array.from({ length: c }, (_, ci) => `Cell ${ri + 1}.${ci + 1}`)))];
-        if (this.current?.endsWith('.typ')) {
-          const cells = [...Array.from({ length: c }, (_, i) => `[*Header ${i + 1}*]`), ...Array.from({ length: (r - 1) * c }, (_, i) => `[Cell ${Math.floor(i / c) + 1}.${(i % c) + 1}]`)];
-          this.editor.insert(`#figure(\n  table(\n    columns: ${c},\n    ${cells.join(', ')},\n  ),\n  caption: [Caption],\n) <tab:my-table>\n`);
-          return;
-        }
-        this.editor.insert(`\\begin{table}[htbp]\n  \\centering\n  \\begin{tabular}{${'l'.repeat(c)}}\n    \\hline\n${body.join('\n')}\n    \\hline\n  \\end{tabular}\n  \\caption{Caption}\n  \\label{tab:my-table}\n\\end{table}\n`);
+        if (!chosen) { toast('Pick or upload an image first', 'error'); return false; }
+        const b = this.figureMarkup(chosen, cap.value.trim() || 'Caption', label.value.trim() || this.labelFor('fig', chosen), +width.value);
+        this.insertBlock(b.text, cap.value.trim() ? undefined : b.sel);
+        this.ensurePackage('graphicx');
       } },
-    ]);
+    ], { wide: true });
+    void m;
   }
 
-  private insertRef() {
-    const files = this.fileRecord();
-    const ls = T.labels(files), keys = T.citeKeys(files);
-    const q = h('input', { class: 'input', placeholder: 'Filter…' });
-    const list = h('div', { class: 'repo-list' });
-    const render = () => {
-      const f = q.value.toLowerCase();
-      list.replaceChildren(
-        ...ls.filter((l) => l.toLowerCase().includes(f)).map((l) => h('div', { class: 'list-item', onclick: () => { this.editor.insert(this.current?.endsWith('.typ') ? `@${l}` : `\\ref{${l}}`); m.close(); } }, '🏷 ', l)),
-        ...keys.filter((k) => (k.key + (k.info || '')).toLowerCase().includes(f)).map((k) => h('div', { class: 'list-item', onclick: () => { this.editor.insert(this.current?.endsWith('.typ') ? `@${k.key}` : `\\cite{${k.key}}`); m.close(); } }, '📚 ', k.key, h('div', { class: 'meta' }, k.info || ''))));
-      if (!list.children.length) list.append(h('div', { class: 'muted', style: 'padding:10px' }, 'No labels or bibliography entries found.'));
+  // ---------- tables ----------
+  /** Grid editor for the table at `pos` (or the cursor); with no table there, makes a new one. */
+  private tableEditor(pos?: number) {
+    const L = this.editor.lang;
+    if (!L) return toast('Tables can be added in .tex and .typ files', 'info');
+    const doc = this.editor.doc;
+    const found = L === 'tex' ? RE.tableAt(doc, pos ?? this.editor.cursor) : null;
+    if (found && /(^|[^\\])%/.test(doc.slice(found.from, found.to))) return toast('This table has % comments inside it, so it is safer to edit it in the source.', 'info');
+    const t: RE.TableModel = found || RE.newTable(3, 3);
+    if (!found) t.rows[0].cells = t.rows[0].cells.map((_, i) => `Header ${i + 1}`);
+    const detected = found ? RE.detectBorders(found) : 'header';
+    const borders = h('select', { class: 'input' },
+      ...(detected === 'keep' ? [h('option', { value: 'keep' }, 'Keep as they are')] : []),
+      h('option', { value: 'header' }, 'Lines above and below the header'),
+      h('option', { value: 'all' }, 'All horizontal lines'),
+      h('option', { value: 'booktabs' }, 'Publication style (booktabs)'),
+      h('option', { value: 'none' }, 'No lines'));
+    borders.value = detected;
+    const vbars = h('input', { type: 'checkbox', checked: t.bars });
+    const grid = h('table', { class: 'tbl-grid' });
+    const cap = h('input', { class: 'input', value: 'Caption' });
+    const label = h('input', { class: 'input', value: this.labelFor('tab', 'table') });
+
+    /** Which cell of row r covers grid column c. */
+    const cellAt = (r: RE.TableRow, c: number) => { let acc = 0; for (let i = 0; i < r.cells.length; i++) { acc += r.spans[i]; if (c < acc) return i; } return -1; };
+    const sync = () => grid.querySelectorAll<HTMLInputElement>('input[data-r]').forEach((inp) => { t.rows[+inp.dataset.r!].cells[+inp.dataset.c!] = inp.value; });
+    const addRow = (at: number) => { sync(); t.rows.splice(at, 0, { cells: Array(t.cols.length).fill(''), spans: Array(t.cols.length).fill(1), before: '', end: '' }); draw(); (grid.querySelector(`input[data-r="${at}"][data-c="0"]`) as HTMLInputElement)?.focus(); };
+    const draw = () => {
+      const alignSel = (c: number) => {
+        const v = t.cols[c];
+        const s = h('select', { class: 'tbl-align', title: 'Column alignment', onchange: () => { t.cols[c] = s.value; } },
+          h('option', { value: 'l' }, '⇤ Left'), h('option', { value: 'c' }, '↔ Centre'), h('option', { value: 'r' }, '⇥ Right'),
+          ...(/^[lcr]$/.test(v) ? [] : [h('option', { value: v }, v.length > 10 ? v.slice(0, 10) + '…' : v)]));
+        s.value = v;
+        return s;
+      };
+      grid.replaceChildren(
+        h('tr', null, ...t.cols.map((_, c) => h('th', null, alignSel(c),
+          h('button', { class: 'tbl-x', title: 'Delete column', onclick: () => {
+            if (t.cols.length < 2) return;
+            sync();
+            t.cols.splice(c, 1);
+            for (const r of t.rows) {
+              const i = cellAt(r, c);
+              if (i < 0) continue;
+              if (r.spans[i] > 1) { r.spans[i]--; r.cells[i] = r.cells[i].replace(/^\\multicolumn\{\d+\}/, `\\multicolumn{${r.spans[i]}}`); }
+              else { r.cells.splice(i, 1); r.spans.splice(i, 1); }
+            }
+            draw();
+          } }, '✕'))), h('th')),
+        ...t.rows.map((r, ri) => h('tr', { class: ri === 0 ? 'head' : '' },
+          ...r.cells.map((cell, ci) => h('td', { colSpan: r.spans[ci] || 1 },
+            h('input', { class: 'tbl-cell', value: cell, 'data-r': ri, 'data-c': ci, onkeydown: (e: KeyboardEvent) => {
+              const last = ri === t.rows.length - 1 && ci === r.cells.length - 1;
+              if (e.key === 'Tab' && !e.shiftKey && last) { e.preventDefault(); addRow(t.rows.length); }
+              else if (e.key === 'Enter') { e.preventDefault(); const nx = grid.querySelector(`input[data-r="${ri + 1}"][data-c="${ci}"]`) as HTMLInputElement | null; if (nx) nx.focus(); else addRow(ri + 1); }
+            } }))),
+          ...Array(Math.max(0, t.cols.length - r.spans.reduce((a, b) => a + b, 0))).fill(0).map(() => h('td', { class: 'tbl-missing' })),
+          h('td', { class: 'tbl-rowbtns' },
+            h('button', { class: 'tbl-x', title: 'Insert a row below', onclick: () => addRow(ri + 1) }, '＋'),
+            h('button', { class: 'tbl-x', title: 'Delete row', onclick: () => { if (t.rows.length < 2) return; sync(); t.rows.splice(ri, 1); draw(); } }, '✕')))),
+      );
     };
-    q.oninput = render;
-    render();
-    const m = modal('Insert reference or citation', h('div', null, q, h('div', { style: 'height:8px' }), list), [], { wide: false });
+    draw();
+    const addCol = () => { sync(); t.cols.push('l'); for (const r of t.rows) { r.cells.push(''); r.spans.push(1); } draw(); };
+    const m = modal(found ? 'Edit table' : 'Insert table', h('div', null,
+      h('div', { class: 'tbl-scroll' }, grid),
+      h('div', { class: 'row', style: 'margin:8px 0 4px;gap:8px' },
+        h('button', { class: 'btn', onclick: () => addRow(t.rows.length) }, '＋ Row'),
+        h('button', { class: 'btn', onclick: addCol }, '＋ Column'),
+        h('span', { class: 'grow' }),
+        h('span', { class: 'small muted' }, 'Tab moves to the next cell; Tab in the last cell adds a row. Cells can hold LaTeX ($x^2$, \\textbf{…}).')),
+      h('div', { class: 'row', style: 'gap:12px;align-items:flex-end' },
+        h('label', { class: 'field grow' }, h('span', null, 'Lines'), borders),
+        L === 'tex' ? h('label', { class: 'check-row', style: 'margin-bottom:14px' }, vbars, ' Vertical lines between columns') : ''),
+      t.merged ? h('div', { class: 'small muted', style: 'margin-top:4px' }, 'This table has merged cells (\\multicolumn / \\multirow). They are kept as written; check them after adding or removing columns.') : '',
+      found ? '' : h('div', { class: 'row', style: 'gap:12px' }, h('label', { class: 'field grow' }, h('span', null, 'Caption'), cap), h('label', { class: 'field grow' }, h('span', null, 'Label'), label))), [
+      { label: 'Cancel' },
+      { label: found ? 'Update table' : 'Insert table', primary: true, onClick: () => {
+        sync();
+        t.bars = vbars.checked;
+        const b = borders.value as RE.Borders;
+        if (L === 'typ') {
+          this.insertBlock(`#figure(\n  ${RE.typstTable(t, b)},\n  caption: [${cap.value}],\n) <${label.value}>`);
+          return;
+        }
+        if (b === 'booktabs') this.ensurePackage('booktabs');
+        if (found) { this.editor.replaceRange(found.from, found.to, RE.serializeTable(t, b)); return; }
+        const body = RE.serializeTable({ ...t, indent: '  ' }, b);
+        const text = `\\begin{table}[htbp]\n  \\centering\n  ${body}\n  \\caption{${cap.value}}\n  \\label{${label.value}}\n\\end{table}`;
+        this.insertBlock(text);
+      } },
+    ], { wide: true });
+    setTimeout(() => (grid.querySelector('input.tbl-cell') as HTMLInputElement | null)?.focus(), 30);
+    void m;
+  }
+
+  // ---------- citations and cross-references ----------
+  /** A searchable list dialog with arrow keys, Enter and (optionally) multi-select. */
+  private pickList<T>(title: string, items: T[], opts: { render: (it: T) => Node[]; text: (it: T) => string; onPick: (sel: T[]) => void; multi?: boolean; empty: Node; footer?: (close: () => void) => Node; placeholder: string }) {
+    const q = h('input', { class: 'input', placeholder: opts.placeholder });
+    const list = h('div', { class: 'pick-list' });
+    const chosen = new Set<T>();
+    let shown: T[] = [], hi = 0;
+    const done = (sel: T[]) => { if (!sel.length) return; m.close(); opts.onPick(sel); };
+    const draw = () => {
+      const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+      shown = items.filter((it) => { const t = opts.text(it).toLowerCase(); return words.every((w) => t.includes(w)); });
+      hi = Math.min(hi, Math.max(0, shown.length - 1));
+      list.replaceChildren(...(shown.length ? shown.slice(0, 300).map((it, i) => h('div', {
+        class: `pick-item ${i === hi ? 'hi' : ''} ${chosen.has(it) ? 'chosen' : ''}`,
+        onclick: (e: MouseEvent) => { if (opts.multi && (e.ctrlKey || e.metaKey || chosen.size)) { chosen.has(it) ? chosen.delete(it) : chosen.add(it); hi = i; draw(); } else done([it]); },
+      }, opts.multi ? h('span', { class: 'pick-check', onclick: (e: Event) => { e.stopPropagation(); chosen.has(it) ? chosen.delete(it) : chosen.add(it); hi = i; draw(); } }, chosen.has(it) ? '☑' : '☐') : '', h('div', { class: 'pick-body' }, ...opts.render(it)))) : [opts.empty]));
+      list.querySelector('.hi')?.scrollIntoView({ block: 'nearest' });
+      insertBtn.textContent = chosen.size > 1 ? `Insert ${chosen.size}` : 'Insert';
+    };
+    const insertBtn = h('button', { class: 'btn primary', onclick: () => done(chosen.size ? [...chosen] : shown[hi] ? [shown[hi]] : []) }, 'Insert');
+    q.oninput = () => { hi = 0; draw(); };
+    q.onkeydown = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); hi = Math.min(hi + 1, shown.length - 1); draw(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); hi = Math.max(hi - 1, 0); draw(); }
+      else if (e.key === ' ' && opts.multi && e.ctrlKey && shown[hi]) { e.preventDefault(); chosen.has(shown[hi]) ? chosen.delete(shown[hi]) : chosen.add(shown[hi]); draw(); }
+      else if (e.key === 'Enter') { e.preventDefault(); done(chosen.size ? [...chosen] : shown[hi] ? [shown[hi]] : []); }
+    };
+    const m = modal(title, h('div', null, q, h('div', { style: 'height:8px' }), list,
+      h('div', { class: 'row', style: 'margin-top:10px;gap:8px;align-items:center' }, opts.footer?.(() => m.close()) || '', h('span', { class: 'grow' }),
+        opts.multi ? h('span', { class: 'small muted' }, 'Tick several to cite them together') : '', insertBtn)), [], { wide: true });
+    draw();
+    q.focus();
+  }
+
+  private citePicker(preselect?: string) {
+    const L = this.editor.lang;
+    if (!L) return toast('Citations can be added in .tex and .typ files', 'info');
+    const entries = T.bibEntries(this.fileRecord());
+    const insert = (keys: string[]) => {
+      if (L === 'typ') { this.editor.insert(keys.map((k) => `@${k}`).join(' ')); return; }
+      // Inside an existing \cite{...}: add to it.
+      const doc = this.editor.doc, pos = this.editor.cursor;
+      const m = /\\(?:no)?cite[a-zA-Z]*\*?(?:\[[^\]]*\]){0,2}\{([^}]*)$/.exec(doc.slice(Math.max(0, pos - 300), pos));
+      if (m && doc.indexOf('}', pos) >= 0 && !doc.slice(pos, doc.indexOf('}', pos)).includes('\n')) {
+        const close = doc.indexOf('}', pos);
+        const have = doc.slice(pos - m[1].length, close).split(',').map((k) => k.trim()).filter(Boolean);
+        const all = [...have, ...keys.filter((k) => !have.includes(k))];
+        this.editor.replaceRange(pos - m[1].length, close + 1, all.join(',') + '}');
+        return;
+      }
+      const before = doc.slice(Math.max(0, pos - 1), pos);
+      this.editor.insert(`${before && !/[\s~(]/.test(before) ? '~' : ''}\\cite{${keys.join(',')}}`);
+    };
+    if (preselect) return insert([preselect]);
+    this.pickList('Insert citation', entries, {
+      placeholder: 'Search by author, title, year or key…', multi: true,
+      text: (e) => `${e.key} ${e.author} ${e.title} ${e.year} ${e.venue}`,
+      render: (e) => [h('div', { class: 'pick-title' }, e.title || e.key), h('div', { class: 'pick-meta' }, [e.author, e.year, e.venue].filter(Boolean).join(' · '), h('code', null, e.key))],
+      onPick: (sel) => insert(sel.map((e) => e.key)),
+      empty: h('div', { class: 'muted', style: 'padding:12px' }, entries.length ? 'Nothing matches.' : 'No bibliography yet. Paste a BibTeX entry (from Google Scholar, Zotero, Mendeley or doi.org) to add your first reference.'),
+      footer: (close) => h('button', { class: 'btn', onclick: () => { close(); this.addBibEntry(); } }, '＋ Paste a BibTeX entry…'),
+    });
+  }
+
+  /** Paste a BibTeX entry: it goes into the project's .bib file (created if needed) and is cited. */
+  private addBibEntry() {
+    const ta = h('textarea', { class: 'input', rows: 9, placeholder: '@article{smith2024,\n  author = {Smith, Jane and Doe, John},\n  title = {…},\n  journal = {…},\n  year = {2024},\n}', style: 'font-family:var(--font-mono, monospace);font-size:12px' });
+    modal('Add a reference', h('div', null,
+      h('div', { class: 'small muted', style: 'margin-bottom:6px' }, 'Google Scholar: click “Cite” → “BibTeX”. Zotero/Mendeley: export as BibTeX. doi.org: request the citation as BibTeX.'), ta), [
+      { label: 'Cancel' },
+      { label: 'Add and cite', primary: true, onClick: () => {
+        const text = ta.value.trim();
+        const m = /@(\w+)\s*\{\s*([^,\s]+)\s*,/.exec(text);
+        if (!m) { toast('That doesn’t look like a BibTeX entry (it should start with @article{key, …)', 'error'); return false; }
+        const bibs = [...this.files.keys()].filter((p) => p.endsWith('.bib'));
+        const target = bibs[0] || 'references.bib';
+        const old = (this.files.get(target) as string) || '';
+        if (new RegExp(`@\\w+\\s*\\{\\s*${m[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*,`).test(old)) toast(`${m[2]} is already in ${target}; citing it`, 'info');
+        else this.setFile(target, (old.trim() ? old.replace(/\s*$/, '\n\n') : '') + text + '\n', 'ui');
+        this.ensureBibliography(target);
+        this.citePicker(m[2]);
+      } },
+    ]);
+    setTimeout(() => ta.focus(), 30);
+  }
+
+  /** If the document never prints a bibliography, add one so new citations resolve. */
+  private ensureBibliography(bib: string) {
+    if (!this.project) return;
+    const all = [...this.files.entries()].filter(([p, c]) => typeof c === 'string' && /\.(tex|typ)$/.test(p)).map(([, c]) => c as string).join('\n');
+    if (/\\bibliography\{|\\addbibresource|\\printbibliography|#bibliography\(|\\begin\{thebibliography\}/.test(all)) return;
+    const mainPath = this.project.mainFile, main = this.files.get(mainPath);
+    if (typeof main !== 'string') return;
+    let next: string;
+    if (mainPath.endsWith('.typ')) next = main.replace(/\s*$/, `\n\n#bibliography("${bib}")\n`);
+    else {
+      const at = main.lastIndexOf('\\end{document}');
+      if (at < 0) return;
+      next = main.slice(0, at) + `\\bibliographystyle{plain}\n\\bibliography{${bib.replace(/\.bib$/, '')}}\n\n` + main.slice(at);
+    }
+    if (mainPath === this.current) this.editor.replaceContent(next); else this.setFile(mainPath, next, 'ui');
+    toast(`Added a bibliography to ${mainPath}`, 'info');
+  }
+
+  private refPicker() {
+    const L = this.editor.lang;
+    if (!L) return toast('Cross-references can be added in .tex and .typ files', 'info');
+    const info: T.LabelInfo[] = L === 'typ' ? T.labels(this.fileRecord()).map((l) => ({ label: l, kind: 'other' as const, text: '', file: '' })) : T.labelInfo(this.fileRecord());
+    const icon = { figure: '🖼', table: '▦', equation: '∑', section: '§', other: '🏷' };
+    const word = { figure: 'Fig.~', table: 'Table~', equation: 'Eq.~', section: 'Section~', other: '' };
+    const amsmath = [...this.files.values()].some((c) => typeof c === 'string' && /\\usepackage(\[[^\]]*\])?\{[^}]*\b(amsmath|mathtools)\b/.test(c));
+    this.pickList('Insert cross-reference', info, {
+      placeholder: 'Search labels, captions and headings…',
+      text: (l) => `${l.label} ${l.kind} ${l.text}`,
+      render: (l) => [h('div', { class: 'pick-title' }, `${icon[l.kind]} `, l.text || l.label), h('div', { class: 'pick-meta' }, l.kind === 'other' ? '' : l.kind, h('code', null, l.label))],
+      onPick: ([l]) => {
+        if (L === 'typ') return this.editor.insert(`@${l.label}`);
+        const doc = this.editor.doc, pos = this.editor.cursor;
+        const typed = /(Fig(ure)?s?\.?|Tables?|Tab\.|Eqs?\.?|Equations?|Sections?|Sec\.|Chapters?|Appendix)\s*~?$/i.test(doc.slice(Math.max(0, pos - 14), pos));
+        const ref = l.kind === 'equation' ? (amsmath ? `\\eqref{${l.label}}` : `(\\ref{${l.label}})`) : `\\ref{${l.label}}`;
+        const pre = typed ? (/~$/.test(doc.slice(pos - 1, pos)) || /\s$/.test(doc.slice(pos - 1, pos)) ? '' : '~') : (doc.slice(pos - 1, pos) && !/\s/.test(doc.slice(pos - 1, pos)) ? ' ' : '') + word[l.kind];
+        this.editor.insert(pre + ref);
+      },
+      empty: h('div', { class: 'muted', style: 'padding:12px' }, info.length ? 'Nothing matches.' : 'No labels yet. Figures and tables inserted from the toolbar get a label automatically; you can also add \\label{name} after a heading or caption.'),
+    });
   }
 
   private async commentOnLine() {
