@@ -1379,6 +1379,8 @@ export class App {
       if (L === 'typ' && sel) { try { latex = conv!.typst2tex(sel); } catch { latex = ''; } } else latex = sel;
     }
     const before = latex.trim();
+    // The formula as it was when the editor opened, to find it again if the text moved meanwhile (collaborators, sync, agents).
+    const orig = at ? this.editor.doc.slice(at.from, at.to) : '';
     const { openMathEditor } = await import('./mathedit');
     await openMathEditor({
       latex, display: at ? at.display : false, near: box, chooseDisplay: !at,
@@ -1388,6 +1390,12 @@ export class App {
         if (!out && !at) return;
         let body = out;
         const sel = this.editor.selectionRange();
+        if (at && this.editor.doc.slice(at.from, at.to) !== orig) {
+          const doc = this.editor.doc, i = doc.indexOf(orig);
+          if (i < 0 || doc.indexOf(orig, i + 1) >= 0) { navigator.clipboard?.writeText(out).catch(() => {}); toast('The formula changed while you were editing it, so it was not replaced. Your version is on the clipboard.', 'error', 8000); return; }
+          const d = i - at.from;
+          at.from += d; at.to += d; at.innerFrom += d; at.innerTo += d;
+        }
         if (L === 'tex') {
           if (wrapped) {
             const m = new RegExp(`^\\\\begin\\{${wrapped}\\}([\\s\\S]*)\\\\end\\{${wrapped}\\}$`).exec(body);

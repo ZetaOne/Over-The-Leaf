@@ -23,7 +23,7 @@ function editedBucket(t: number) {
   if (now - t < 365 * day) return '5|This year';
   return '6|Older';
 }
-const safeName = (s: string) => s.replace(/[^\w.-]+/g, '_');
+const safeName = (s: string) => s.replace(/[^\w.-]+/g, '_').replace(/^\.+/, '_') || 'project';
 
 async function zipProjects(list: Project[]) {
   const { zipSync } = await import('fflate');

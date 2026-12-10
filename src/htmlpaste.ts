@@ -30,7 +30,9 @@ export function htmlToMarkup(html: string, lang: Lang): Converted | null {
   const blocks = groupWordLists(blocksOf(doc.body, NONE));
   if (!meaningful(blocks)) return null;
   const w = new Writer(lang);
-  const text = w.blocks(blocks).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  let text = w.blocks(blocks).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  // A "[" straight after \\ or \item would be read as an optional argument.
+  if (lang === 'tex') text = text.replace(/(\\\\\s*|\\item\s*)\[/g, '$1{[}');
   return text ? { text, packages: [...w.packages] } : null;
 }
 
@@ -242,18 +244,26 @@ class Writer {
       if (last && !last.math && !last.br && same(last.f, r.f)) last.text += text; else groups.push({ f: r.f, text });
     }
     let out = '';
-    for (const g of groups) {
-      if (g.br) { out = out.replace(/ +$/, '') + (this.lang === 'tex' ? ' \\\\\n' : ' \\\n'); continue; }
+    for (let k = 0; k < groups.length; k++) {
+      const g = groups[k];
+      if (g.br) {
+        // No line break at the very start, and none straight after another (LaTeX: "There's no line here to end").
+        if (!out.trim() || / \\{1,2}\n$/.test(out)) continue;
+        out = out.replace(/ +$/, '') + (this.lang === 'tex' ? ' \\\\\n' : ' \\\n');
+        continue;
+      }
       if (g.math !== undefined) { out += this.lang === 'tex' ? `$${g.math}$` : `$${mathToTypst(g.math)}$`; continue; }
       const lead = /^\s*/.exec(g.text)![0], trail = /\s*$/.exec(g.text)![0];
       const core = g.text.trim();
       if (!core) { out += g.text ? ' ' : ''; continue; }
-      out += (lead ? ' ' : '') + this.wrap(core, g.f, out.slice(-1)) + (trail ? ' ' : '');
+      const nx = groups[k + 1];
+      const next = trail || !nx || nx.br ? '' : nx.math !== undefined ? '$' : nx.text[0] || '';
+      out += (lead ? ' ' : '') + this.wrap(core, g.f, out.slice(-1), next) + (trail ? ' ' : '');
     }
     return out.replace(/ {2,}/g, ' ').replace(/^ +| +$/gm, '').replace(/( \\\\\n|\n)+$/, '');
   }
 
-  private wrap(core: string, f: Flags, prev: string): string {
+  private wrap(core: string, f: Flags, prev: string, next = ''): string {
     if (this.lang === 'tex') {
       let s = f.code || f.href ? this.esc(core) : this.escLinks(core);
       if (f.code) s = `\\texttt{${s}}`;
@@ -270,7 +280,7 @@ class Writer {
       return s;
     }
     // Typst: *…* and _…_ only work at word boundaries; inside words use the function forms.
-    const word = /\w/.test(prev);
+    const word = /\w/.test(prev) || /\w/.test(next);
     let s = f.code ? (core.includes('`') ? `#raw(${JSON.stringify(core)})` : '`' + core + '`') : this.esc(core);
     if (f.sup) s = `#super[${s}]`;
     if (f.sub) s = `#sub[${s}]`;
@@ -290,7 +300,7 @@ class Writer {
     switch (b.kind) {
       case 'p': {
         const t = this.inline(b.runs);
-        return ind + (tex ? t : t.replace(/^([=+\-/])(\s)/, '\\$1$2')).replace(/\n/g, '\n' + ind);
+        return ind + (tex ? t : t.replace(/^([=+\-/])(\s)/gm, '\\$1$2').replace(/^(\d+)\.(\s)/gm, '$1\\.$2')).replace(/\n/g, '\n' + ind);
       }
       case 'h': {
         const t = this.inline(b.runs).replace(/\s*\\\\\n/g, ' ').replace(/\n/g, ' ');

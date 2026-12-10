@@ -65,10 +65,12 @@ self.onmessage = async (ev: MessageEvent<TypstJob>) => {
       type World = { compile(o: object): Promise<{ diagnostics?: TypstDiag[] } | undefined>; query(o: object): Promise<unknown> };
       const points = await (c as unknown as { runWithWorld(o: object, cb: (w: World) => Promise<unknown>): Promise<unknown> })
         .runWithWorld({ mainFilePath: '/' + job.mainFile }, async (w) => {
+          // Return (not throw) the failure: typst.ts frees the snapshot only when the callback returns.
           const errs = ((await w.compile({ diagnostics: 'full' }))?.diagnostics || []).filter((d) => /error/i.test(d.severity));
-          if (errs.length) throw new Error('instrumented copy did not compile: ' + errs.map((d) => `${d.path}:${d.range} ${d.message}`).slice(0, 2).join('; '));
-          return w.query({ selector: POSITIONS_SELECTOR, field: 'value' });
+          if (errs.length) return { failed: 'instrumented copy did not compile: ' + errs.map((d) => `${d.path}:${d.range} ${d.message}`).slice(0, 2).join('; ') };
+          try { return await w.query({ selector: POSITIONS_SELECTOR, field: 'value' }); } catch (e) { return { failed: e instanceof Error ? e.message : String(e) }; }
         });
+      if (points && typeof points === 'object' && 'failed' in (points as object)) throw new Error((points as { failed: string }).failed);
       (self as unknown as Worker).postMessage({ id: job.id, diagnostics: [], points, ms: performance.now() - t0 } satisfies TypstResult);
       return;
     }

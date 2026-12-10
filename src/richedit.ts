@@ -72,16 +72,33 @@ function typWrapped(s: string, r: SelectionRange, kind: InlineKind): { from: num
   if (r.empty && o.length === 1) {
     const line = s.lastIndexOf('\n', r.from - 1) + 1, end = s.indexOf('\n', r.from);
     const L = s.slice(line, end < 0 ? s.length : end), p = r.from - line;
-    const left = L.lastIndexOf(o, p - 1), right = L.indexOf(c, p);
-    if (left >= 0 && right >= 0 && !L.slice(left + 1, right).includes(o)) {
-      // Only if the marker count before is odd, so we are really inside a span.
-      if ((L.slice(0, left + 1).split(o).length - 1) % 2 === 1) return { from: line + left, to: line + right + 1, a: line + left + 1, b: line + right };
+    // Markers count only at word edges (my_var_name and 2*3 are not emphasis) and when not escaped.
+    const marks: number[] = [];
+    for (let i = 0; i < L.length; i++) if (L[i] === o && L[i - 1] !== '\\' && !(/\w/.test(L[i - 1] || '') && /\w/.test(L[i + 1] || ''))) marks.push(i);
+    const before = marks.filter((i) => i < p), after = marks.filter((i) => i >= p);
+    // Inside a span only if an odd number of markers come before.
+    if (before.length % 2 === 1 && after.length) {
+      const left = before[before.length - 1], right = after[0];
+      return { from: line + left, to: line + right + 1, a: line + left + 1, b: line + right };
     }
   }
   return null;
 }
 
 /** Bold/italic/underline/monospace: unwrap if the selection is already formatted, otherwise wrap it. */
+/** Where to put the closing brace of a command wrapped around from..to: before a % comment on the last line
+ *  (a brace inside the comment would be commented out and the argument would never end). */
+export function closeAt(s: string, from: number, to: number): number {
+  const ls = s.lastIndexOf('\n', to - 1) + 1;
+  const line = s.slice(ls, to);
+  const m = /(^|[^\\])((?:\\\\)*)%/.exec(line);
+  if (!m) return to;
+  let c = ls + m.index + m[1].length + m[2].length;
+  if (c <= from) return to; // the whole selection is in the comment
+  while (c > from && /[ \t]/.test(s[c - 1])) c--;
+  return c;
+}
+
 export function toggleInline(view: EditorView, lang: Lang, kind: InlineKind): boolean {
   const s = view.state.doc.toString();
   view.dispatch(view.state.changeByRange((r) => {
@@ -93,7 +110,8 @@ export function toggleInline(view: EditorView, lang: Lang, kind: InlineKind): bo
           range: EditorSelection.range(Math.max(w.start, r.from - d), Math.max(w.start, Math.min(r.to, w.close) - d)) };
       }
       const before = `\\${TEX_CMD[kind][0]}{`;
-      return { changes: [{ from: r.from, insert: before }, { from: r.to, insert: '}' }], range: EditorSelection.range(r.from + before.length, r.to + before.length) };
+      const end = closeAt(s, r.from, r.to);
+      return { changes: [{ from: r.from, insert: before }, { from: end, insert: '}' }], range: EditorSelection.range(r.from + before.length, end + before.length) };
     }
     const w = typWrapped(s, r, kind);
     const [o, c] = TYP_MARK[kind];
@@ -195,7 +213,7 @@ export function setBlockStyle(view: EditorView, lang: Lang, style: BlockStyle): 
           cursor = line.from + style.length + 2;
         } else if (text.trim()) {
           const lead = /^\s*/.exec(text)![0].length;
-          changes.push({ from: line.from + lead, insert: `\\${style}{` }, { from: line.to, insert: '}' });
+          changes.push({ from: line.from + lead, insert: `\\${style}{` }, { from: closeAt(state.doc.toString(), line.from + lead, line.to), insert: '}' });
         }
       }
     }
@@ -249,7 +267,8 @@ export function toggleList(view: EditorView, lang: Lang, kind: 'itemize' | 'enum
     const mark = kind === 'itemize' ? '-' : '+';
     const lines = [];
     for (let n = first.number; n <= last.number; n++) lines.push(state.doc.line(n));
-    const all = lines.filter((l) => l.text.trim()).every((l) => new RegExp(`^\\s*\\${mark}\\s`).test(l.text));
+    const filled = lines.filter((l) => l.text.trim());
+    const all = filled.length > 0 && filled.every((l) => new RegExp(`^\\s*\\${mark}\\s`).test(l.text));
     const changes = lines.flatMap((l) => {
       const m = /^(\s*)([-+]\s+)?/.exec(l.text)!;
       if (!l.text.trim() && lines.length > 1) return [];
@@ -270,7 +289,7 @@ export function toggleList(view: EditorView, lang: Lang, kind: 'itemize' | 'enum
     const inner = s.slice(env.beginEnd, env.end);
     let depth = 0, out = '';
     for (const part of inner.split(/(\\begin\{(?:itemize|enumerate|description)\}|\\end\{(?:itemize|enumerate|description)\}|\\item\b\s?)/)) {
-      if (/^\\begin\{/.test(part)) { depth++; out += part; } else if (/^\\end\{/.test(part)) { depth--; out += part; } else if (/^\\item\b/.test(part)) { if (depth > 0) out += part; } else out += part;
+      if (/^\\begin\{/.test(part)) { depth++; out += part; } else if (/^\\end\{/.test(part)) { depth--; out += part; } else if (/^\\item\b/.test(part)) { if (depth > 0) out += part; else if (out.trim()) out = out.replace(/\s*$/, '') + '\n\n'; } else out += part;
     }
     const before = s.slice(bl.from, env.begin).trim() ? s.slice(bl.from, env.begin) + '\n' : '';
     const after = s.slice(env.endEnd, el.to).trim() ? '\n' + s.slice(env.endEnd, el.to) : '';
@@ -341,7 +360,7 @@ export function listEnter(lang: () => Lang | null): KeyBinding {
 
 // ---------- tables ----------
 
-export interface TableRow { cells: string[]; spans: number[]; before: string; end: string }
+export interface TableRow { cells: string[]; spans: number[]; before: string; end: string; /** % comment lines before the row, kept as written */ notes?: string }
 export interface TableModel {
   env: string; envArg: string; spec: string; cols: string[]; bars: boolean;
   rows: TableRow[]; after: string;
@@ -431,13 +450,19 @@ export function tableAt(s: string, pos: number): TableModel | null {
     if (k > 0) { const ex = /^(\*?\[[^\]]*\])/.exec(p); if (ex) { endExtra = ex[1]; p = p.slice(ex[1].length); rows[rows.length - 1].end = endExtra; } }
     const lead = /^\s*/.exec(p)![0];
     let rest = p.slice(lead.length);
-    let before = '';
-    for (let rm = RULE.exec(rest); rm; rm = RULE.exec(rest)) { before += rm[1].trim() + ' '; rest = rest.slice(rm[0].length).replace(/^\s*/, ''); }
+    let before = '', notes = '';
+    for (;;) {
+      const rm = RULE.exec(rest);
+      if (rm) { before += rm[1].trim() + ' '; rest = rest.slice(rm[0].length).replace(/^\s*/, ''); continue; }
+      const cm = /^%[^\n]*\n?\s*/.exec(rest);
+      if (cm) { notes += cm[0].trim() + '\n'; rest = rest.slice(cm[0].length); continue; }
+      break;
+    }
     before = before.trim();
     if (k === parts.length - 1 && !rest.trim()) { rows.push({ cells: [], spans: [], before, end: '' }); break; }
     const cells = splitTop(rest, '&').map((c) => c.trim());
     const spans = cells.map((c) => { const mm = /^\\multicolumn\{(\d+)\}/.exec(c); if (mm) merged = true; if (/\\multirow/.test(c)) merged = true; return mm ? +mm[1] : 1; });
-    rows.push({ cells, spans, before, end: '' });
+    rows.push({ cells, spans, before, end: '', ...(notes ? { notes } : {}) });
   }
   const tail = rows.length && !rows[rows.length - 1].cells.length ? rows.pop()! : null;
   const { cols, bars, simple } = parseSpec(spec);
@@ -465,7 +490,9 @@ export function detectBorders(t: TableModel): Borders {
 export function serializeTable(t: TableModel, borders: Borders): string {
   const ind = t.indent + '  ';
   let spec: string;
-  if (t.simpleSpec || t.cols.join('') !== parseSpec(t.spec).cols.join('')) spec = t.bars ? `|${t.cols.join('|')}|` : t.cols.join('');
+  // Rewrite the column spec only if the columns (or, for a plain spec, the vertical lines) changed.
+  const was = parseSpec(t.spec);
+  if (t.cols.join('') !== was.cols.join('') || (t.simpleSpec && t.bars !== was.bars)) spec = t.bars ? `|${t.cols.join('|')}|` : t.cols.join('');
   else spec = t.spec;
   const n = t.cols.length;
   const rule = (i: number): string => {
@@ -478,6 +505,7 @@ export function serializeTable(t: TableModel, borders: Borders): string {
   const last = borders === 'keep' ? t.after : borders === 'none' ? '' : borders === 'booktabs' ? '\\bottomrule' : '\\hline';
   const lines: string[] = [];
   t.rows.forEach((r, i) => {
+    for (const l of (r.notes || '').split('\n').filter(Boolean)) lines.push(ind + l);
     const rb = rule(i);
     if (rb) lines.push(ind + rb);
     const used = r.spans.reduce((a, b) => a + b, 0);
@@ -646,17 +674,25 @@ export function inArgument(s: string, pos: number): boolean {
 export interface TypTableMeta { named: string[]; columnsRaw: string; alignRaw: string | null; strokeRaw: string | null; header: number; bold: boolean; hasHash: boolean }
 
 /** Split Typst call arguments at top-level commas (brackets, strings and content blocks respected). */
+/** End of the Typst string starting at `i` (the closing quote), or -1. */
+function strEnd(s: string, i: number) {
+  for (let j = i + 1; j < s.length; j++) { if (s[j] === '\\') j++; else if (s[j] === '"') return j; }
+  return -1;
+}
+
 export function typArgs(s: string): string[] {
   const out: string[] = [];
-  let depth = 0, start = 0;
+  const stack: string[] = [];
+  let start = 0;
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (c === '\\') { i++; continue; }
-    if (c === '"' && s[i - 1] !== '\\') { const e = s.indexOf('"', i + 1); if (e < 0) break; i = e; continue; }
+    // A quote is a string only in code, not in [content] (5" screen).
+    if (c === '"' && stack[stack.length - 1] !== '[') { const e = strEnd(s, i); if (e < 0) break; i = e; continue; }
     if (c === '/' && s[i + 1] === '/') { const nl = s.indexOf('\n', i); i = nl < 0 ? s.length : nl; continue; }
-    if ('([{'.includes(c)) depth++;
-    else if (')]}'.includes(c)) depth--;
-    else if (c === ',' && depth === 0) { out.push(s.slice(start, i)); start = i + 1; }
+    if ('([{'.includes(c)) stack.push(c);
+    else if (')]}'.includes(c)) stack.pop();
+    else if (c === ',' && !stack.length) { out.push(s.slice(start, i)); start = i + 1; }
   }
   out.push(s.slice(start));
   return out.map((a) => a.trim()).filter(Boolean);
@@ -664,13 +700,13 @@ export function typArgs(s: string): string[] {
 
 /** Index of the bracket closing the one at `open` (any of ( [ {), or -1. */
 function closeTyp(s: string, open: number): number {
-  let depth = 0;
+  const stack: string[] = [];
   for (let i = open; i < s.length && i < open + 40000; i++) {
     const c = s[i];
     if (c === '\\') { i++; continue; }
-    if (c === '"') { const e = s.indexOf('"', i + 1); if (e < 0) return -1; i = e; continue; }
-    if ('([{'.includes(c)) depth++;
-    else if (')]}'.includes(c) && --depth === 0) return i;
+    if (c === '"' && stack[stack.length - 1] !== '[') { const e = strEnd(s, i); if (e < 0) return -1; i = e; continue; }
+    if ('([{'.includes(c)) stack.push(c);
+    else if (')]}'.includes(c)) { stack.pop(); if (!stack.length) return i; }
   }
   return -1;
 }
@@ -857,7 +893,8 @@ export function setTextColor(view: EditorView, lang: Lang, color: string | null)
     }
     if (!color) return { range: r };
     const before = lang === 'tex' ? `\\textcolor{${color}}{` : `#text(fill: ${color})[`;
-    return { changes: [{ from: r.from, insert: before }, { from: r.to, insert: lang === 'tex' ? '}' : ']' }], range: EditorSelection.range(r.from + before.length, r.to + before.length) };
+    const end = lang === 'tex' ? closeAt(view.state.doc.toString(), r.from, r.to) : r.to;
+    return { changes: [{ from: r.from, insert: before }, { from: end, insert: lang === 'tex' ? '}' : ']' }], range: EditorSelection.range(r.from + before.length, end + before.length) };
   }), { scrollIntoView: true, userEvent: 'input.format' });
   return true;
 }
@@ -889,7 +926,8 @@ export function toggleHighlight(view: EditorView, lang: Lang): boolean {
       return { changes: [{ from: span.start, to: span.open + 1 }, { from: span.close, to: span.close + 1 }], range: EditorSelection.range(Math.max(span.start, r.from - d), Math.max(span.start, Math.min(r.to, span.close) - d)) };
     }
     const before = lang === 'tex' ? '\\hl{' : '#highlight[';
-    return { changes: [{ from: r.from, insert: before }, { from: r.to, insert: lang === 'tex' ? '}' : ']' }], range: EditorSelection.range(r.from + before.length, r.to + before.length) };
+    const end = lang === 'tex' ? closeAt(view.state.doc.toString(), r.from, r.to) : r.to;
+    return { changes: [{ from: r.from, insert: before }, { from: end, insert: lang === 'tex' ? '}' : ']' }], range: EditorSelection.range(r.from + before.length, end + before.length) };
   }), { scrollIntoView: true, userEvent: 'input.format' });
   return true;
 }

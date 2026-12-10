@@ -37,8 +37,8 @@ export function mathSpanAt(state: EditorState, pos: number): MathSpan | null {
     while (open > 0 && o === '\\[' && s[open - 1] === '\\') open = s.lastIndexOf(o, open - 2); // "\\[2pt]" is a row end
     if (open < 0) continue;
     if (o === '$$') {
-      // Count $$ before the cursor: an odd number means we are inside one.
-      const before = s.slice(0, p).replace(/\\\$/g, '').split('$$').length - 1;
+      // Count $$ before the cursor (from the start of the document, not of this window): odd means inside one.
+      const before = state.doc.sliceString(0, pos).replace(/\\\$/g, '').split('$$').length - 1;
       if (before % 2 === 0) continue;
     } else if (s.lastIndexOf(c, p - 1) > open) continue;
     const close = s.indexOf(c, open + 2);
@@ -127,6 +127,20 @@ function previewFor(st: EditorState, onEdit?: () => void): Tooltip | null {
 // ---------- Typst maths ----------
 const typSpans = new WeakMap<object, { from: number; to: number }[]>();
 
+/** Whether position i (outside maths) is in Typst code rather than markup: inside the ( ) or { } of a #call
+ *  on this line, or on a #let/#set/#show/#import line outside any [content]. */
+function inTypCode(s: string, i: number): boolean {
+  const ls = s.lastIndexOf('\n', i - 1) + 1;
+  const line = s.slice(ls, i);
+  const hash = line.lastIndexOf('#');
+  if (hash < 0) return false;
+  const stack: string[] = [];
+  for (const ch of line.slice(hash)) { if ('([{'.includes(ch)) stack.push(ch); else if (')]}'.includes(ch)) stack.pop(); }
+  const top = stack[stack.length - 1];
+  if (top) return top !== '[';
+  return /^\s*#(let|set|show|import|include)\b/.test(line) && line.indexOf('[', hash) < 0;
+}
+
 /** Every $…$ in a Typst document (escaped dollars, comments and raw text skipped). */
 function typMathSpans(state: EditorState) {
   const hit = typSpans.get(state.doc);
@@ -140,6 +154,8 @@ function typMathSpans(state: EditorState) {
     if (open < 0 && c === '/' && s[i + 1] === '*') { const e = s.indexOf('*/', i + 2); i = e < 0 ? s.length : e + 1; continue; }
     if (open < 0 && c === '`') { const fence = s.startsWith('```', i) ? '```' : '`'; const e = s.indexOf(fence, i + fence.length); i = e < 0 ? s.length : e + fence.length - 1; continue; }
     if (open >= 0 && c === '"') { const e = s.indexOf('"', i + 1); if (e > 0 && !s.slice(i, e).includes('\n')) { i = e; continue; } }
+    // Strings in code (#let s = "cost $5", #link("…$")) are not maths; quotes in markup text are just quotes.
+    if (open < 0 && c === '"' && inTypCode(s, i)) { let e = i + 1; while (e < s.length && s[e] !== '"') e += s[e] === '\\' ? 2 : 1; i = e; continue; }
     if (c === '$') { if (open < 0) open = i; else { out.push({ from: open, to: i + 1 }); open = -1; } }
   }
   typSpans.set(state.doc, out);

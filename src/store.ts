@@ -15,7 +15,7 @@ export interface Project {
   /** User-chosen group (folder) shown on the dashboard. */
   group?: string;
   archived?: boolean;
-  github?: { owner: string; repo: string; branch: string; lastSha?: string };
+  github?: { owner: string; repo: string; branch: string; lastSha?: string; /** Files in the repo at the last pull/push: only these are deleted on GitHub when removed here. */ paths?: string[] };
   collabRoom?: string;
   /** TeX Live packages the WebAssembly bundle lacks, kept in the browser's package cache (not in the
    *  project's files) and added to every compile. Standard TeX installs already have them. */
@@ -74,6 +74,15 @@ function wrap<T>(req: IDBRequest<T>): Promise<T> {
   });
 }
 
+/** Resolves when the transaction commits; rejects (instead of waiting forever) if it fails or is aborted, e.g. when storage is full. */
+function done(t: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    t.oncomplete = () => resolve();
+    t.onerror = () => reject(t.error || new Error('Saving failed'));
+    t.onabort = () => reject(t.error || new Error('Saving was aborted (is the browser storage full?)'));
+  });
+}
+
 async function tx(storeNames: string | string[], mode: IDBTransactionMode = 'readonly') {
   return (await db()).transaction(storeNames, mode);
 }
@@ -112,12 +121,13 @@ export async function saveProject(p: Project): Promise<void> {
   await wrap(t.objectStore('projects').put(p));
 }
 
+/** Bump a project's "updated" time. Read and write happen in one transaction, so a change saved meanwhile is not undone. */
 export async function touchProject(id: string): Promise<void> {
-  const p = await getProject(id);
-  if (p) {
-    p.updated = Date.now();
-    await saveProject(p);
-  }
+  const t = await tx('projects', 'readwrite');
+  const os = t.objectStore('projects');
+  const p = await wrap(os.get(id)) as Project | undefined;
+  if (p) os.put({ ...p, updated: Date.now() });
+  await done(t).catch(() => {});
 }
 
 export async function createProject(
@@ -137,7 +147,7 @@ export async function createProject(
   for (const [path, content] of Object.entries(files)) {
     store.put({ projectId: p.id, path, content, updated: now } satisfies ProjectFile);
   }
-  await new Promise((r) => (t.oncomplete = r));
+  await done(t);
   return p;
 }
 
@@ -181,7 +191,7 @@ export async function deleteProject(id: string): Promise<void> {
     const keys = await wrap(idx.getAllKeys(id));
     for (const k of keys) t.objectStore(storeName).delete(k);
   }
-  await new Promise((r) => (t.oncomplete = r));
+  await done(t);
 }
 
 // ---------- files ----------
@@ -224,7 +234,7 @@ export async function replaceAllFiles(projectId: string, files: Record<string, F
   for (const k of keys) store.delete(k);
   const now = Date.now();
   for (const [path, content] of Object.entries(files)) store.put({ projectId, path, content, updated: now });
-  await new Promise((r) => (t.oncomplete = r));
+  await done(t);
   touchProject(projectId);
 }
 
@@ -251,7 +261,7 @@ function sameFiles(a: Record<string, FileContent>, b: Record<string, FileContent
     if (y === undefined) return false;
     if (typeof x === 'string' || typeof y === 'string') {
       if (x !== y) return false;
-    } else if (x.byteLength !== y.byteLength) return false;
+    } else if (x.byteLength !== y.byteLength || x.some((v, i) => v !== y[i])) return false;
   }
   return true;
 }
@@ -267,7 +277,7 @@ export async function takeSnapshot(projectId: string, label?: string, auto = fal
   store.put(s);
   const autos = snaps.filter((x) => x.auto && !x.label);
   for (const old of autos.slice(199)) store.delete(old.id);
-  await new Promise((r) => (t.oncomplete = r));
+  await done(t);
   return s;
 }
 

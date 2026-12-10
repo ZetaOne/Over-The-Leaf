@@ -183,16 +183,24 @@ export async function fetchRepoFiles(owner: string, repo: string, branch: string
   return { files, sha: signedIn ? commitSha : '' };
 }
 
-/** Commit the full project state to `branch` (files missing locally are deleted remotely). */
-export async function pushFiles(owner: string, repo: string, branch: string, files: Record<string, FileContent>, message: string, onProgress?: (msg: string, done?: number, total?: number) => void): Promise<string> {
+/**
+ * Commit the project to `branch`. The new tree is built on the remote one, so files the project never had
+ * (too large to import, submodules, …) stay; a remote file is deleted only if it was in `known` (the repo's
+ * files at the last pull/push) and has been removed here since.
+ */
+export async function pushFiles(owner: string, repo: string, branch: string, files: Record<string, FileContent>, message: string, onProgress?: (msg: string, done?: number, total?: number) => void, known?: string[]): Promise<string> {
   let parentSha: string | null = null;
+  let baseTree: string | null = null;
   let remoteTree = new Map<string, string>();
+  const remoteMode = new Map<string, string>();
   try {
     const ref = await gh<{ object: { sha: string } }>(`/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(branch)}`);
     parentSha = ref.object.sha;
     const commit = await gh<{ tree: { sha: string } }>(`/repos/${owner}/${repo}/git/commits/${parentSha}`);
+    baseTree = commit.tree.sha;
     const tree = await gh<{ tree: TreeEntry[] }>(`/repos/${owner}/${repo}/git/trees/${commit.tree.sha}?recursive=1`);
     remoteTree = new Map(tree.tree.filter((e) => e.type === 'blob').map((e) => [e.path, e.sha]));
+    for (const e of tree.tree) remoteMode.set(e.path, e.mode);
   } catch (e) {
     if ((e as { status?: number }).status === 409) {
       // Empty repository: create an initial commit via the contents API.
@@ -201,7 +209,7 @@ export async function pushFiles(owner: string, repo: string, branch: string, fil
     }
     if ((e as { status?: number }).status !== 404) throw e;
   }
-  const entries: { path: string; mode: string; type: 'blob'; sha: string }[] = [];
+  const entries: { path: string; mode: string; type: 'blob'; sha: string | null }[] = [];
   const paths = Object.keys(files).filter((p) => !p.startsWith('.git/'));
   let i = 0, checked = 0;
   for (const path of paths) {
@@ -214,11 +222,14 @@ export async function pushFiles(owner: string, repo: string, branch: string, fil
         ? { content, encoding: 'utf-8' }
         : { content: bytesToB64(content), encoding: 'base64' };
       await gh(`/repos/${owner}/${repo}/git/blobs`, { method: 'POST', body: JSON.stringify(body) });
+      entries.push({ path, mode: remoteMode.get(path) === '100755' ? '100755' : '100644', type: 'blob', sha });
     }
-    entries.push({ path, mode: '100644', type: 'blob', sha });
   }
+  const here = new Set(paths);
+  for (const p of known || []) if (!here.has(p) && remoteTree.has(p)) entries.push({ path: p, mode: remoteMode.get(p) || '100644', type: 'blob', sha: null });
+  if (parentSha && !entries.length) return parentSha; // nothing changed
   onProgress?.('Creating commit…');
-  const tree = await gh<{ sha: string }>(`/repos/${owner}/${repo}/git/trees`, { method: 'POST', body: JSON.stringify({ tree: entries }) });
+  const tree = await gh<{ sha: string }>(`/repos/${owner}/${repo}/git/trees`, { method: 'POST', body: JSON.stringify(baseTree ? { base_tree: baseTree, tree: entries } : { tree: entries }) });
   const commit = await gh<{ sha: string }>(`/repos/${owner}/${repo}/git/commits`, {
     method: 'POST', body: JSON.stringify({ message, tree: tree.sha, parents: parentSha ? [parentSha] : [] }),
   });

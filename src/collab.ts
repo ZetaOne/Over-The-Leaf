@@ -96,7 +96,7 @@ export class CollabSession {
   peers(): Peer[] {
     const out: Peer[] = [];
     this.awareness.getStates().forEach((s, id) => {
-      if (s.user) out.push({ name: s.user.name, color: s.user.color, file: s.file, self: id === this.doc.clientID });
+      if (s.user) out.push({ name: String(s.user.name || 'Someone').slice(0, 60), color: safeColor(s.user.color), file: s.file, self: id === this.doc.clientID });
     });
     return out;
   }
@@ -113,4 +113,9 @@ export function newPassword() {
   const a = new Uint8Array(12);
   crypto.getRandomValues(a);
   return btoa(String.fromCharCode(...a)).replace(/[+/=]/g, '').slice(0, 16);
+}
+
+/** A colour sent by another person, kept only if it is a plain colour (no url(), no extra CSS). */
+export function safeColor(c: unknown): string {
+  return typeof c === 'string' && /^(#[0-9a-fA-F]{3,8}|(rgb|hsl)a?\([\d\s.,%]+\))$/.test(c.trim()) ? c.trim() : '#888';
 }

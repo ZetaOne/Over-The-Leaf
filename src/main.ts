@@ -166,7 +166,7 @@ function newProjectDialog(initialTab: 'templates' | 'saved' | 'library' | 'unive
       pr.set('Creating the project…');
       const linked = gh.isSignedIn() && settings.get().githubUser === owner;
       await create(name.value && name.value !== 'Untitled project' ? name.value : repo, files, {
-        ...opts, ...(linked ? { github: { owner, repo, branch: br, lastSha: sha } } : {}),
+        ...opts, ...(linked ? { github: { owner, repo, branch: br, lastSha: sha, paths: Object.keys(files) } } : {}),
         ...(opts.mainFile && !(opts.mainFile in files) ? { mainFile: undefined } : {}),
       });
     } catch (e) { pr.fail((e as Error).message); }
@@ -329,7 +329,7 @@ function importFromGithub() {
       pr.set('Reading the repository…');
       const { files, sha } = await gh.fetchRepoFiles(r.owner.login, r.name, r.default_branch, (d, t, b) => pr.set('Downloading files…', d, t, b));
       pr.set('Creating the project…');
-      const p = await store.createProject(r.name, files, { github: { owner: r.owner.login, repo: r.name, branch: r.default_branch, lastSha: sha } });
+      const p = await store.createProject(r.name, files, { github: { owner: r.owner.login, repo: r.name, branch: r.default_branch, lastSha: sha, paths: Object.keys(files) } });
       m.close();
       location.hash = `#/project/${p.id}`;
     } catch (e) { pr.fail((e as Error).message); }
@@ -340,7 +340,7 @@ function importFromGithub() {
 async function joinSession(room: string, password: string) {
   const existing = (await store.listProjects()).find((p) => p.collabRoom === `${room}#${password}`);
   const status = h('p', null, 'Connecting to peers…');
-  const m = modal('Joining live session', h('div', null, status, h('div', { class: 'spinner' })), [{ label: 'Cancel', onClick: () => { probe.destroy(); location.hash = '#/'; } }]);
+  const m = modal('Joining live session', h('div', null, status, h('div', { class: 'spinner' })), [{ label: 'Cancel', onClick: () => { clearInterval(timer); probe.destroy(); location.hash = '#/'; } }]);
   // Connect a probe session to fetch the shared project, then open it as a local project bound to the room.
   const probe = new CollabSession(room, password);
   const started = Date.now();

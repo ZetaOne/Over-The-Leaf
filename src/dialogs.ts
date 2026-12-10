@@ -3,7 +3,7 @@ import { githubMark } from './app';
 import * as store from './store';
 import { settings, type Settings } from './store';
 import * as gh from './github';
-import { newRoomId, newPassword } from './collab';
+import { newRoomId, newPassword, safeColor } from './collab';
 import { folderSupported, pickFolder, ensurePermission } from './localfolder';
 import { THEMES } from './themes';
 import { resetEngine, initEngine } from './compiler';
@@ -129,7 +129,9 @@ function githubDialog(app: App) {
           } }, 'Create & push')),
         h('h4', null, 'Or link an existing repository'),
         repoPicker(async (r) => {
-          await app.updateProject({ github: { owner: r.owner.login, repo: r.name, branch: r.default_branch } });
+          // Remember where the remote is, so a push warns about commits made there since.
+          const head = await gh.remoteHead(r.owner.login, r.name, r.default_branch).catch(() => undefined);
+          await app.updateProject({ github: { owner: r.owner.login, repo: r.name, branch: r.default_branch, lastSha: head } });
           render();
         }),
         status);
@@ -148,9 +150,9 @@ function githubDialog(app: App) {
       const files = app.fileRecord();
       const pr = progressOverlay(`Pushing to ${link.owner}/${link.repo}`, m.el.querySelector('.modal') as HTMLElement);
       pr.set('Comparing with GitHub…');
-      const sha = await gh.pushFiles(link.owner, link.repo, link.branch, files, message, (s, d, t) => pr.set(s, d, t)).catch((e) => { pr.fail((e as Error).message); throw e; });
+      const sha = await gh.pushFiles(link.owner, link.repo, link.branch, files, message, (s, d, t) => pr.set(s, d, t), link.paths).catch((e) => { pr.fail((e as Error).message); throw e; });
       pr.close();
-      await app.updateProject({ github: { ...link, lastSha: sha } });
+      await app.updateProject({ github: { ...link, lastSha: sha, paths: Object.keys(files).filter((p) => !p.startsWith('.git/')) } });
       status.textContent = `Pushed ${sha.slice(0, 7)}`;
       toast('Pushed to GitHub', 'success');
       render();
@@ -167,7 +169,7 @@ function githubDialog(app: App) {
       pr.close();
       for (const path of [...app.files.keys()]) if (!(path in files) && !path.startsWith('.overtheleaf/')) await app.removeFile(path, 'ui');
       for (const [path, c] of Object.entries(files)) app.setFile(path, c, 'ui');
-      await app.updateProject({ github: { ...link, lastSha: sha } });
+      await app.updateProject({ github: { ...link, lastSha: sha, paths: Object.keys(files) } });
       toast('Pulled from GitHub', 'success');
       app.compile();
       render();
@@ -612,7 +614,7 @@ function chatDrawer(app: App, el: HTMLElement, head: (t: string, ...x: HTMLEleme
     return;
   }
   const msgs = h('div', { class: 'chat-msgs' }, c.chat.toArray().map((m) => h('div', { class: 'chat-msg' },
-    h('div', { class: 'who', style: `color:${m.color}` }, m.name, h('span', { class: 'small muted' }, ' · ' + new Date(m.time).toLocaleTimeString())), h('div', { class: 'txt' }, m.text))));
+    h('div', { class: 'who', style: `color:${safeColor(m.color)}` }, m.name, h('span', { class: 'small muted' }, ' · ' + new Date(m.time).toLocaleTimeString())), h('div', { class: 'txt' }, m.text))));
   const input = h('input', { class: 'input', placeholder: 'Message…', onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' && input.value.trim()) { c.sendChat(input.value.trim()); input.value = ''; } } });
   el.replaceChildren(head('Chat'), msgs, h('div', { class: 'chat-input' }, input));
   msgs.scrollTop = msgs.scrollHeight;
