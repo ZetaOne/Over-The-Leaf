@@ -14,6 +14,7 @@ import { FolderSync, ensurePermission } from './localfolder';
 import * as T from './texttools';
 import * as RE from './richedit';
 import { Coach } from './coach';
+import { isMac, keyLabel, keyLabels } from './platform';
 import type { Ctx, AppAction } from './shortcuts';
 import { CHANGES_PATH, parseTrackData, trackEdit, type Change, type TrackData } from './track';
 import { h, $, modal, promptDialog, confirmDialog, toast, menu, debounce, download } from './ui/dom';
@@ -608,7 +609,7 @@ export class App {
     this.drawerEl = h('div', { class: 'pane drawer hidden' });
     this.diagBadge = h('span', { class: 'badge hidden' });
     this.zoomLabel = h('span', { class: 'small muted', style: 'min-width:42px;text-align:center' }, '100%');
-    this.compileBtn = h('button', { class: 'btn primary', 'data-coach': 'compile', title: 'Compile (Ctrl+S / Ctrl+Enter)', onclick: () => this.compile() }, 'Recompile');
+    this.compileBtn = h('button', { class: 'btn primary', 'data-coach': 'compile', title: `Compile (${keyLabels('Mod-s', 'Mod-Enter')})`, onclick: () => this.compile() }, 'Recompile');
 
     const sidebar = h('div', { class: 'pane sidebar' },
       h('div', { class: 'pane-head' },
@@ -628,21 +629,21 @@ export class App {
       return b;
     };
     const isTyp = () => !!this.current?.endsWith('.typ');
-    this.styleBtn = h('button', { class: 'icon-btn style-picker', title: 'Paragraph style (Ctrl+Alt+0 … 4)', 'data-coach': 'style', onmousedown: (e: Event) => e.preventDefault(), onclick: (e: Event) => this.styleMenu(e.currentTarget as HTMLElement) }, 'Normal text', h('span', { class: 'caret' }, '▾'));
+    this.styleBtn = h('button', { class: 'icon-btn style-picker', title: `Paragraph style (${keyLabel('Mod-Alt-0')} … 4)`, 'data-coach': 'style', onmousedown: (e: Event) => e.preventDefault(), onclick: (e: Event) => this.styleMenu(e.currentTarget as HTMLElement) }, 'Normal text', h('span', { class: 'caret' }, '▾'));
     this.fmtBar = h('div', { class: 'fmt-bar' },
-      fmt('↶', 'Undo (Ctrl+Z)', () => this.editor.undo(), '', 'undo'),
-      fmt('↷', 'Redo (Ctrl+Shift+Z)', () => this.editor.redo(), '', 'redo'),
+      fmt('↶', `Undo (${keyLabel('Mod-z')})`, () => this.editor.undo(), '', 'undo'),
+      fmt('↷', `Redo (${keyLabel(isMac ? 'Mod-Shift-z' : 'Mod-y')})`, () => this.editor.redo(), '', 'redo'),
       h('span', { class: 'vsep' }),
       this.styleBtn,
       h('span', { class: 'vsep' }),
-      fmt('B', 'Bold (Ctrl+B)', () => this.editor.toggleFormat('bold'), 'b', 'bold'),
-      fmt('I', 'Italic (Ctrl+I)', () => this.editor.toggleFormat('italic'), 'i', 'italic'),
-      fmt('U', 'Underline (Ctrl+U)', () => this.editor.toggleFormat('underline'), 'u', 'underline'),
+      fmt('B', `Bold (${keyLabel('Mod-b')})`, () => this.editor.toggleFormat('bold'), 'b', 'bold'),
+      fmt('I', `Italic (${keyLabel('Mod-i')})`, () => this.editor.toggleFormat('italic'), 'i', 'italic'),
+      fmt('U', `Underline (${keyLabel('Mod-u')})`, () => this.editor.toggleFormat('underline'), 'u', 'underline'),
       fmt('T', 'Monospace / code', () => this.editor.toggleFormat('mono'), 'tt', 'mono'),
-      fmt('🔗', 'Link (Ctrl+K)', () => this.linkDialog(), '', 'link'),
+      fmt('🔗', `Link (${keyLabel('Mod-k')})`, () => this.linkDialog(), '', 'link'),
       h('span', { class: 'vsep' }),
-      fmt('•≡', 'Bulleted list (Ctrl+Shift+8)', () => this.editor.list('itemize'), '', 'itemize'),
-      fmt('1≡', 'Numbered list (Ctrl+Shift+7)', () => this.editor.list('enumerate'), '', 'enumerate'),
+      fmt('•≡', `Bulleted list (${keyLabel('Mod-Shift-8')})`, () => this.editor.list('itemize'), '', 'itemize'),
+      fmt('1≡', `Numbered list (${keyLabel('Mod-Shift-7')})`, () => this.editor.list('enumerate'), '', 'enumerate'),
       h('span', { class: 'vsep' }),
       fmt('∑', 'Inline maths', () => this.editor.wrap('$', '$'), '', 'inlineMath'),
       fmt('∫∫', 'Display maths', () => (isTyp() ? this.editor.wrap('$ ', ' $') : this.editor.wrap('\\begin{equation}\n  ', '\n\\end{equation}')), '', 'displayMath'),
@@ -657,12 +658,12 @@ export class App {
     const editorPane = h('div', { class: 'pane editor-pane' },
       h('div', { class: 'pane-head' },
         fmt('💬', 'Comment on this line', () => this.commentOnLine(), '', 'lineComment'),
-        fmt('🔍', 'Find & replace (Ctrl+F)', () => this.editor.search(), '', 'find'),
+        fmt('🔍', `Find & replace (${keyLabel('Mod-f')})`, () => this.editor.search(), '', 'find'),
         h('span', { class: 'vsep' }),
-        this.visualBtn = h('button', { class: `icon-btn ${settings.get().visualMode ? 'active' : ''}`, 'data-coach': 'visual', title: 'Visual mode: show headings, formatting, lists, maths and images as they will look (LaTeX) — Ctrl+Shift+E', onclick: () => this.setVisual(!settings.get().visualMode) }, '👁 Visual'),
+        this.visualBtn = h('button', { class: `icon-btn ${settings.get().visualMode ? 'active' : ''}`, 'data-coach': 'visual', title: `Visual mode: show headings, formatting, lists, maths and images as they will look (LaTeX) — ${keyLabel('Mod-Shift-e')}`, onclick: () => this.setVisual(!settings.get().visualMode) }, '👁 Visual'),
         this.trackBtn = h('button', { class: 'icon-btn', 'data-coach': 'track', title: 'Track changes: keep edits as suggestions to accept or reject', onclick: () => this.setTracking(!this.trackData().tracking) }, '✎ Track'),
         h('span', { class: 'grow' }),
-        h('button', { class: 'icon-btn', 'data-coach': 'syncToPdf', title: 'Go to PDF location (SyncTeX) — Ctrl+Alt+→', onclick: () => this.syncToPdf() }, '→ PDF'),
+        h('button', { class: 'icon-btn', 'data-coach': 'syncToPdf', title: `Go to PDF location (SyncTeX) — ${keyLabel('Mod-Alt-ArrowRight')}`, onclick: () => this.syncToPdf() }, '→ PDF'),
       ),
       this.fmtBar,
       this.editorHost, this.binaryHost, this.edStatus,
@@ -846,9 +847,9 @@ export class App {
       h('button', { class: 'icon-btn', title: 'GitHub sync', onclick: () => (window as unknown as { otlDialogs: Dialogs }).otlDialogs.github() }, githubMark(), ' GitHub'),
       h('button', { class: 'icon-btn', title: 'Sync with a folder on this computer', onclick: () => (window as unknown as { otlDialogs: Dialogs }).otlDialogs.folder() }, '📁 Folder'),
       h('button', { class: 'icon-btn', title: 'Sync with Google Drive (any browser)', onclick: () => (window as unknown as { otlDialogs: Dialogs }).otlDialogs.drive() }, '☁ Drive'),
-      h('button', { class: 'icon-btn', 'data-coach': 'history', title: 'Version history (Ctrl+Shift+H)', onclick: () => this.toggleDrawer('history') }, '🕘 History'),
-      h('button', { class: 'icon-btn', 'data-coach': 'comments', title: 'Review comments and changes (Ctrl+Shift+C)', onclick: () => this.toggleDrawer('comments') }, '💬 Review'),
-      h('button', { class: 'icon-btn', title: 'Keyboard shortcuts — suggestions as you work (Ctrl+Shift+/)', onclick: () => this.coach.toggle() }, '⌨ Shortcuts'),
+      h('button', { class: 'icon-btn', 'data-coach': 'history', title: `Version history (${keyLabel('Mod-Shift-h')})`, onclick: () => this.toggleDrawer('history') }, '🕘 History'),
+      h('button', { class: 'icon-btn', 'data-coach': 'comments', title: `Review comments and changes (${keyLabel('Mod-Shift-c')})`, onclick: () => this.toggleDrawer('comments') }, '💬 Review'),
+      h('button', { class: 'icon-btn', title: `Keyboard shortcuts — suggestions as you work (${keyLabel('Mod-Shift-/')})`, onclick: () => this.coach.toggle() }, '⌨ Shortcuts'),
       h('button', { class: 'icon-btn', title: 'Chat with collaborators', onclick: () => this.toggleDrawer('chat') }, '🗨 Chat'),
       h('button', { class: 'icon-btn', title: 'Theme', onclick: (e: Event) => menu(e.currentTarget as HTMLElement, THEMES.map((t) => ({ label: t.name, checked: settings.get().theme === t.id, onClick: () => settings.set({ theme: t.id }) }))) }, '🎨'),
       h('button', { class: 'icon-btn', title: 'Download / export', onclick: (e: Event) => this.exportMenu(e.currentTarget as HTMLElement) }, '⤓'),
@@ -1117,7 +1118,7 @@ export class App {
     const chapters = !typ && typeof main === 'string' && /\\documentclass(\[[^\]]*\])?\{(book|report|memoir|scrbook|scrreprt|[\w-]*thesis[\w-]*)\}|\\chapter\b/.test(main);
     const styles: RE.BlockStyle[] = ['p', ...(chapters ? ['chapter' as const] : []), 'section', 'subsection', 'subsubsection', 'paragraph'];
     const cmd = (x: RE.BlockStyle) => (x === 'p' ? '' : typ ? ` · ${'='.repeat({ chapter: 1, section: 1, subsection: 2, subsubsection: 3, paragraph: 4 }[x])}` : ` · \\${x}`);
-    const key = (x: RE.BlockStyle) => ({ p: 'Ctrl+Alt+0', chapter: '', section: 'Ctrl+Alt+1', subsection: 'Ctrl+Alt+2', subsubsection: 'Ctrl+Alt+3', paragraph: 'Ctrl+Alt+4' }[x]);
+    const key = (x: RE.BlockStyle) => ({ p: keyLabel('Mod-Alt-0'), chapter: '', section: keyLabel('Mod-Alt-1'), subsection: keyLabel('Mod-Alt-2'), subsubsection: keyLabel('Mod-Alt-3'), paragraph: keyLabel('Mod-Alt-4') }[x]);
     menu(anchor, styles.map((x) => ({ label: `${x === st.style ? '✓ ' : '\u2003'}${RE.STYLE_LABEL[x]}${cmd(x)}${key(x) ? `   (${key(x)})` : ''}`, onClick: () => this.editor.setStyle(x) })));
   }
 

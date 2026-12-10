@@ -168,7 +168,7 @@ export const SHORTCUTS: Shortcut[] = [
     when: (c) => habit(c, 'shiftSelect') * 0.9 + (c.heading ? 0.1 : 0), run: ed(selectLine) },
   { id: 'selectWord', title: 'Select word by word', group: 'Editing', keys: ['Mod-Shift-ArrowRight', 'Mod-Shift-ArrowLeft'], mac: ['Alt-Shift-ArrowRight', 'Alt-Shift-ArrowLeft'], desc: 'Extend the selection a word at a time.', words: 'select extend shift',
     when: (c) => habit(c, 'shiftSelect') },
-  { id: 'selectParent', title: 'Expand selection', group: 'Editing', keys: ['Mod-i'], gesture: 'outside .tex/.typ files', desc: 'Select the enclosing syntax node (in files where Ctrl+I isn’t italic).', words: 'expand select syntax', langs: ['bib', 'other'], run: ed(selectParentSyntax) },
+  { id: 'selectParent', title: 'Expand selection', group: 'Editing', keys: ['Mod-i'], gesture: 'outside .tex/.typ files', desc: 'Select the enclosing syntax node (in files where this key isn’t italic).', words: 'expand select syntax', langs: ['bib', 'other'], run: ed(selectParentSyntax) },
   { id: 'nextOccurrence', title: 'Select next occurrence', group: 'Editing', keys: ['Mod-d'], desc: 'Add the next match of the selected word as another cursor, to edit them all at once.', words: 'multi cursor rename occurrence',
     when: (c) => (c.words && c.sel < 40 ? 0.6 : c.cursors > 1 ? 0.6 : 0), run: ed(selectNextOccurrence) },
   { id: 'allOccurrences', title: 'Select all occurrences', group: 'Editing', keys: ['Mod-Shift-l'], desc: 'A cursor on every match of the selection: rename everywhere at once.', words: 'multi cursor rename all',
@@ -238,27 +238,8 @@ export const SHORTCUTS: Shortcut[] = [
 ];
 
 // ---------- keys ----------
-export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-
-const KEY_NAME: Record<string, string> = {
-  ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Escape: 'Esc', Backspace: '⌫', Enter: '↵ Enter', Space: 'Space', PageUp: 'PgUp', PageDown: 'PgDn',
-};
-
-/** "Mod-Shift-8" → ["Ctrl", "Shift", "8"] (or ⌘ ⇧ 8 on a Mac). */
-export function keyCaps(spec: string): string[] {
-  const parts = spec.split(/-(?!$)/);
-  const key = parts.pop()!;
-  const mods = parts.map((m) => {
-    const x = m.toLowerCase();
-    if (x === 'mod') return isMac ? '⌘' : 'Ctrl';
-    if (x === 'cmd' || x === 'meta') return '⌘';
-    if (x === 'ctrl') return isMac ? '⌃' : 'Ctrl';
-    if (x === 'alt') return isMac ? '⌥' : 'Alt';
-    if (x === 'shift') return isMac ? '⇧' : 'Shift';
-    return m;
-  });
-  return [...mods, KEY_NAME[key] || (key.length === 1 ? key.toUpperCase() : key)];
-}
+export { isMac, keyCaps } from './platform';
+import { isMac, keyCaps, keyLabel } from './platform';
 
 export function specsFor(s: Shortcut): string[] { return (isMac && s.mac) || s.keys || []; }
 
@@ -339,6 +320,14 @@ export function describe(c: Ctx): string {
   return `${name}${bits.length ? ' · ' + bits.join(' · ') : ''}`;
 }
 
+/** Key spec in searchable words: "Mod-Shift-8" → "cmd command shift 8" on a Mac, "ctrl control shift 8" elsewhere. */
+function spoken(spec: string): string {
+  const say: Record<string, string> = isMac
+    ? { mod: 'cmd command', cmd: 'cmd command', ctrl: 'ctrl control', alt: 'option opt alt', shift: 'shift' }
+    : { mod: 'ctrl control', ctrl: 'ctrl control', cmd: 'win meta', alt: 'alt', shift: 'shift' };
+  return spec.split(/-(?!$)/).map((p) => say[p.toLowerCase()] || p).join(' ');
+}
+
 // ---------- the panel ----------
 export interface PanelOpts {
   /** Run a shortcut's action in the main tab. */
@@ -382,7 +371,7 @@ export class ShortcutPanel {
       h('div', { class: 'pane-head sc-head' },
         h('span', { class: 'title grow' }, '⌨ Shortcuts'),
         opts.popOut ? h('button', { class: 'icon-btn', title: 'Open in its own window (e.g. on a second screen)', onclick: () => opts.popOut!() }, '⧉') : '',
-        opts.close ? h('button', { class: 'icon-btn', title: 'Close (Ctrl+Shift+/)', onclick: () => opts.close!() }, '✕') : ''),
+        opts.close ? h('button', { class: 'icon-btn', title: `Close (${keyLabel('Mod-Shift-/')})`, onclick: () => opts.close!() }, '✕') : ''),
       h('div', { class: 'sc-top' },
         this.q,
         h('div', { class: 'sc-chips' }, chip('all', 'All', 'Every shortcut'), chip('file', 'This file', 'Only what works in the current file'), chip('learn', 'To learn', 'Shortcuts you haven’t used yet'), h('span', { class: 'grow' }), this.followBtn),
@@ -457,7 +446,7 @@ export class ShortcutPanel {
   }
 
   private matches(s: Shortcut, words: string[]) {
-    const hay = `${s.title} ${s.group} ${s.desc} ${s.words || ''} ${s.gesture || ''} ${specsFor(s).map((k) => keyCaps(k).join(' ') + ' ' + k.replace(/-/g, ' ')).join(' ')}`.toLowerCase();
+    const hay = `${s.title} ${s.group} ${s.desc} ${s.words || ''} ${s.gesture || ''} ${specsFor(s).map((k) => keyCaps(k).join(' ') + ' ' + spoken(k)).join(' ')}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   }
 
@@ -490,12 +479,18 @@ export class ShortcutPanel {
     const used = keyed.filter((s) => this.stats[s.id]?.n).length;
     this.progress.replaceChildren(
       h('div', { class: 'sc-bar' }, h('div', { class: 'sc-bar-fill', style: `width:${Math.round((used / keyed.length) * 100)}%` })),
-      h('span', null, `You’ve used ${used} of ${keyed.length} keyboard shortcuts`));
+      h('span', null, `You’ve used ${used} of ${keyed.length} keyboard shortcuts · ${isMac ? 'Mac keys (⌘ ⌥ ⇧)' : 'Windows/Linux keys'}`));
   }
 
   private onSearchKey(e: KeyboardEvent) {
     const words = this.q.value.trim();
-    if (e.key === 'Escape') { if (words) { this.q.value = ''; this.renderList(); } else this.opts.close?.(); e.preventDefault(); return; }
+    if (e.key === 'Escape') {
+      // A menu or dialog that is open takes the Escape; only then does it clear the search or close the panel.
+      if (document.querySelector('.popup-menu, .modal-overlay')) { document.querySelectorAll('.popup-menu').forEach((m) => m.remove()); return; }
+      if (words) { this.q.value = ''; this.renderList(); } else this.opts.close?.();
+      e.preventDefault();
+      return;
+    }
     if (!words) return;
     const rows = [...this.rows.values()];
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

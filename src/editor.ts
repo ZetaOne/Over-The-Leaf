@@ -28,6 +28,7 @@ import { COMMANDS, ENVIRONMENTS, PACKAGES } from './latex-data';
 import { trackField, trackConfig, trackExtension, setChanges, untracked, trackAs, acceptChanges, rejectChanges, validChanges, minimalChanges, type Change } from './track';
 import { visualMode } from './visual';
 import * as RE from './richedit';
+import { keyLabel } from './platform';
 
 // ---------- languages ----------
 const latexLang = StreamLanguage.define(stex);
@@ -300,7 +301,7 @@ export class Editor {
             const body = mathToTypst((m[1] || m[2] || m[3] || m[4] || m[5]).replace(/\\label\{[^}]*\}/g, ''));
             const ins = display ? `$ ${body} $` : `$${body}$`;
             view.dispatch(view.state.replaceSelection(ins));
-            this.onNotice?.('Pasted LaTeX maths was converted to Typst (Ctrl+Z to undo)');
+            this.onNotice?.(`Pasted LaTeX maths was converted to Typst (${keyLabel('Mod-z')} to undo)`);
           });
           return true;
         },

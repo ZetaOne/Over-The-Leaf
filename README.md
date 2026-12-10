@@ -173,6 +173,8 @@ and toolbar action, about 70 of them, that follows what you're doing:
 - **This file** shows only what works in the open file (LaTeX, Typst or BibTeX). **To learn**
   shows the shortcuts you haven't used yet; a ✓ marks the ones you have, and the bar at the
   bottom counts them. Nothing leaves your browser.
+- Keys are shown for your computer: ⌘ ⌥ ⇧ ⌃ on a Mac, Ctrl / Alt / Shift on Windows and Linux
+  (tooltips too). Search understands both, e.g. “cmd b” or “option backspace” on a Mac.
 - **⧉** opens the panel in its own window, e.g. on a second screen. It follows the editor tab
   you're working in, and clicking a row there acts in that tab.
 
