@@ -221,8 +221,10 @@ export async function deleteFile(projectId: string, path: string): Promise<void>
 }
 
 export async function renameFile(projectId: string, from: string, to: string): Promise<void> {
+  if (from === to) return; // putting then deleting the same path would lose the file
   const f = await getFile(projectId, from);
-  if (!f) return;
+  if (!f) throw new Error(`${from} does not exist`);
+  if (await getFile(projectId, to)) throw new Error(`${to} already exists`);
   await putFile(projectId, to, f.content);
   await deleteFile(projectId, from);
 }

@@ -17,6 +17,8 @@ export interface Change {
   text: string;
   author: string;
   time: number;
+  /** del: a little of the text before and after the deletion point, to find it again after outside edits. */
+  ctx?: [string, string];
 }
 export interface TrackData { tracking: boolean; files: Record<string, Change[]> }
 
@@ -135,7 +137,14 @@ export function rejectChanges(view: EditorView, ids: string[]) {
 export function validChanges(list: Change[] | undefined, doc: string): Change[] {
   const out: Change[] = [];
   for (const c of list || []) {
-    if (c.kind === 'del') { if (c.from >= 0 && c.from <= doc.length) out.push({ ...c, to: c.from }); continue; }
+    if (c.kind === 'del') {
+      if (!c.ctx) { if (c.from >= 0 && c.from <= doc.length) out.push({ ...c, to: c.from }); continue; }
+      const [b, a] = c.ctx;
+      if (doc.slice(c.from - b.length, c.from) === b && doc.slice(c.from, c.from + a.length) === a) { out.push({ ...c, to: c.from }); continue; }
+      // The text around it moved (edited while the file wasn't open): find the same surroundings, else drop it.
+      if (b.length + a.length >= 6) { const near = nearestIndex(doc, b + a, c.from - b.length); if (near >= 0) out.push({ ...c, from: near + b.length, to: near + b.length }); }
+      continue;
+    }
     if (doc.slice(c.from, c.to) === c.text) { out.push(c); continue; }
     // The file changed while it wasn't open: look for the inserted text nearby.
     const near = c.text.length >= 3 ? nearestIndex(doc, c.text, c.from) : -1;

@@ -120,11 +120,20 @@ async function startEngine(): Promise<void> {
   return initPromise;
 }
 
-export function resetEngine() {
+function dropEngine() {
   runner?.terminate();
   runner = null;
   initPromise = null;
   lastProgress = null;
+}
+
+/** Ends the compile in progress (if any) when the engine is restarted from outside, so the queue doesn't wait for a dead worker. */
+let abortCompile: ((e: Error) => void) | null = null;
+
+export function resetEngine() {
+  abortCompile?.(new Error('The TeX engine was restarted; compile again.'));
+  abortCompile = null;
+  dropEngine();
 }
 
 export interface CompileRequest {
@@ -186,7 +195,10 @@ export function compile(req: CompileRequest, onStatus: Status = () => {}): Promi
     return import('./typst').then((m) => m.compileTypst(req.files, req.mainFile));
   }
   // Serialize compiles: the engine handles one job at a time.
-  const job = queue.then(() => doCompile(req, onStatus));
+  const job = queue.then(() => Promise.race([
+    doCompile(req, onStatus),
+    new Promise<never>((_, reject) => { abortCompile = reject; }),
+  ]).finally(() => { abortCompile = null; }));
   queue = job.catch(() => {});
   return job;
 }
@@ -246,7 +258,7 @@ async function doCompile(req: CompileRequest, onStatus: Status): Promise<Compile
       // Restart the engine with the bigger bundle preloaded. Passing it per compile is not enough:
       // busytex attaches a bundle only for \usepackage names it resolves there, so files that the
       // smaller bundle half-provides (e.g. times.sty present, its Times .tfm metrics missing) never load.
-      resetEngine();
+      dropEngine();
       await initEngine(onStatus);
       r = await go(level);
     }

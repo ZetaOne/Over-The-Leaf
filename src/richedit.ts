@@ -671,7 +671,7 @@ export function inArgument(s: string, pos: number): boolean {
 
 // ---------- Typst tables ----------
 
-export interface TypTableMeta { named: string[]; columnsRaw: string; alignRaw: string | null; strokeRaw: string | null; header: number; bold: boolean; hasHash: boolean }
+export interface TypTableMeta { named: string[]; columnsRaw: string; alignRaw: string | null; strokeRaw: string | null; header: number; bold: boolean; hasHash: boolean; /** table.header settings such as repeat: false */ headerOpts?: string[] }
 
 /** Split Typst call arguments at top-level commas (brackets, strings and content blocks respected). */
 /** End of the Typst string starting at `i` (the closing quote), or -1. */
@@ -752,6 +752,7 @@ export function typTableAt(s: string, pos: number): (TableModel & { typ: TypTabl
     return true;
   };
   let header = 0;
+  const headerOpts: string[] = [];
   for (const a of args) {
     const nm = /^([a-z][\w-]*)\s*:\s*([\s\S]*)$/.exec(a);
     if (nm) {
@@ -763,7 +764,9 @@ export function typTableAt(s: string, pos: number): (TableModel & { typ: TypTabl
     }
     const hm = /^table\.header\(([\s\S]*)\)$/.exec(a);
     if (hm) {
-      const inner = typArgs(hm[1]).filter((x) => !/^repeat\s*:/.test(x));
+      const all = typArgs(hm[1]);
+      headerOpts.push(...all.filter((x) => /^[a-z][\w-]*\s*:/.test(x)));
+      const inner = all.filter((x) => !/^[a-z][\w-]*\s*:/.test(x));
       const n0 = cells.length;
       for (const x of inner) if (!take(x, true)) return null;
       header = cells.length - n0;
@@ -797,7 +800,7 @@ export function typTableAt(s: string, pos: number): (TableModel & { typ: TypTabl
   return {
     env: 'typst', envArg: '', spec: columnsRaw, cols, bars: false, rows, after: pendingRule,
     from, to: best.close + 1, indent: /^\s*/.exec(s.slice(lineStart, from))![0], merged: rows.some((r) => r.spans.some((x) => x > 1)), simpleSpec: /^\d+$/.test(columnsRaw),
-    typ: { named, columnsRaw, alignRaw, strokeRaw, header: headerRows, bold, hasHash },
+    typ: { named, columnsRaw, alignRaw, strokeRaw, header: headerRows, bold, hasHash, headerOpts },
   };
 }
 
@@ -827,12 +830,15 @@ export function typstTableOut(t: TableModel, borders: Borders, meta?: TypTableMe
     if (ri === 0 && bold && c.trim()) c = `*${c}*`;
     return r.spans[i] > 1 ? `table.cell(colspan: ${r.spans[i]})[${c}]` : `[${c}]`;
   };
+  const headerRows: string[] = [];
   t.rows.forEach((r, ri) => {
     const used = r.spans.reduce((a, b) => a + b, 0);
     const row = { ...r, cells: used < n ? [...r.cells, ...Array(n - used).fill('')] : r.cells, spans: used < n ? [...r.spans, ...Array(n - used).fill(1)] : r.spans };
     if (borders === 'keep' && r.before) lines.push(r.before.split(/\s+(?=table\.hline)/).join(', ') + ',');
     const body = row.cells.map((_, i) => cell(row, i, ri)).join(', ');
-    lines.push(ri < header ? `table.header(${body}),` : body + ',');
+    // All header rows go in one table.header(…), with its own settings (repeat: …) kept.
+    if (ri < header) { headerRows.push(body); if (ri === Math.min(header, t.rows.length) - 1) lines.push(`table.header(${[...(meta?.headerOpts || []), ...headerRows].join(', ')}),`); }
+    else lines.push(body + ',');
   });
   if (borders === 'keep' && t.after) lines.push(t.after + ',');
   else if (borders === 'header' || borders === 'booktabs') lines.push('table.hline(),');

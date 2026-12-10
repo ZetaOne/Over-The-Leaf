@@ -6,8 +6,27 @@ import { bibFields, bibValue } from './texttools';
 export function findDoi(q: string): string | null {
   const s = q.trim();
   if (/^@\w+\s*\{/.test(s)) return null;
-  const doi = /(?:doi\.org\/|doi:\s*)?(10\.\d{4,9}\/[^\s"<>]+)/i.exec(s)?.[1];
-  if (doi) return doi.replace(/[.,;)\]]+$/, '');
+  // Old Wiley/SICI DOIs contain < > ( ) ; (10.1002/(SICI)1097-4636(199709)36:3<327::AID-JBM7>3.0.CO;2-H):
+  // allow < > when they are balanced, and drop trailing punctuation only when it isn't part of the DOI.
+  let t = s;
+  try { if (/%[0-9a-f]{2}/i.test(t)) t = decodeURIComponent(t); } catch { /* keep as typed */ }
+  const doi = /(?:doi\.org\/|doi:\s*)?(10\.\d{4,9}\/[^\s"]+)/i.exec(t)?.[1];
+  if (doi) {
+    let d = doi;
+    const cut = (open: string, close: string) => { const i = d.indexOf(close); if (i >= 0 && !d.slice(0, i).includes(open)) d = d.slice(0, i); };
+    cut('<', '>');
+    // SICI uses <digits…>; any other < starts HTML (</a>) or a bracket around the DOI.
+    const lt = d.search(/<(?!\d)/);
+    if (lt >= 0) d = d.slice(0, lt);
+    if (/</.test(d) && !/>/.test(d)) d = d.slice(0, d.indexOf('<'));
+    for (;;) {
+      const last = d.slice(-1);
+      const unbalanced = (o: string, c: string) => d.split(c).length > d.split(o).length;
+      if (/[.,;]/.test(last) || (last === ')' && unbalanced('(', ')')) || (last === ']' && unbalanced('[', ']')) || (last === '>' && unbalanced('<', '>'))) d = d.slice(0, -1);
+      else break;
+    }
+    return d;
+  }
   const ax = /(?:arxiv\.org\/(?:abs|pdf)\/|arxiv:\s*)?(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?$/i.exec(s)?.[1];
   return ax ? `10.48550/arXiv.${ax}` : null;
 }

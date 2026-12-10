@@ -66,13 +66,27 @@ export class App {
   // ================= file model =================
   fileRecord(): Record<string, FileContent> { return Object.fromEntries(this.files); }
 
-  private flushSaves = debounce(async () => {
-    if (!this.project) return;
+  // Saves run one batch after another: two overlapping batches could otherwise finish out of order
+  // and leave an older version of a file in storage.
+  private saveChain: Promise<void> = Promise.resolve();
+  private saveFailed = false;
+  private flushSaves = debounce(() => {
+    if (!this.project || !this.pendingSaves.size) return;
     const pid = this.project.id;
     const batch = [...this.pendingSaves];
     this.pendingSaves.clear();
-    for (const [p, c] of batch) await store.putFile(pid, p, c);
+    this.saveChain = this.saveChain.then(async () => {
+      for (const [p, c] of batch) await store.putFile(pid, p, c);
+      this.saveFailed = false;
+    }).catch((e) => {
+      console.error(e);
+      if (!this.saveFailed) toast(`Could not save to browser storage: ${e instanceof Error ? e.message : String(e)}`, 'error', 10000);
+      this.saveFailed = true;
+    });
   }, 400);
+
+  /** Writes every pending change to browser storage and waits for it (before snapshots, pushes, exports). */
+  async saveNow() { this.flushSaves.flush(); await this.saveChain; }
 
   /** The single entry point for changing a file. */
   setFile(path: string, content: FileContent, source: Source) {
@@ -111,7 +125,10 @@ export class App {
     if (!this.project || !this.files.has(path)) return;
     this.files.delete(path);
     this.pendingSaves.delete(path);
-    await store.deleteFile(this.project.id, path);
+    // After any save of this file already under way, or that save would bring the file back.
+    const pid = this.project.id;
+    this.saveChain = this.saveChain.then(() => store.deleteFile(pid, path)).catch((e) => console.error(e));
+    await this.saveChain;
     if (source !== 'disk') this.folder?.remove(path);
     if (source !== 'drive') this.drive?.remove(path);
     if (this.collab && source !== 'collab') this.collab.deleteFile(path);
@@ -347,8 +364,7 @@ export class App {
       this.applyDiagnosticsToEditor();
       if (out.success && Date.now() - this.lastAutoSnapshot > 5 * 60_000) {
         this.lastAutoSnapshot = Date.now();
-        this.flushSaves.flush();
-        setTimeout(() => store.takeSnapshot(project.id, undefined, true), 800);
+        this.saveNow().then(() => store.takeSnapshot(project.id, undefined, true));
       }
     } catch (e) {
       this.setStatus('Engine error: ' + (e instanceof Error ? e.message : String(e)));
@@ -581,7 +597,10 @@ export class App {
   saveTrack(path: string, list: Change[], tracking?: boolean) {
     const d = this.trackData();
     if (tracking !== undefined) d.tracking = tracking;
-    if (list.length) d.files[path] = list; else delete d.files[path];
+    // Deletions keep a little context, so they can be found again if the file is edited elsewhere.
+    const doc = this.files.get(path);
+    const withCtx = typeof doc === 'string' ? list.map((c) => (c.kind === 'del' ? { ...c, ctx: [doc.slice(Math.max(0, c.from - 24), c.from), doc.slice(c.from, c.from + 24)] as [string, string] } : c)) : list;
+    if (list.length) d.files[path] = withCtx; else delete d.files[path];
     if (!d.tracking && !Object.keys(d.files).length && !this.files.has(CHANGES_PATH)) return;
     this.setFile(CHANGES_PATH, JSON.stringify(d, null, 1), 'ui');
   }
@@ -1470,17 +1489,35 @@ export class App {
     if (L === 'tex' && !on) { this.ensurePackage('xcolor'); this.ensurePackage('soul'); }
   }
 
+  /** Replace from..to, which held `orig` when a dialog opened. If the text moved meanwhile (collaborators, sync, agents),
+   *  replace it where it is now; if it can't be found exactly once, keep the document and say so. */
+  private replaceStable(from: number, to: number, orig: string, text: string): boolean {
+    const doc = this.editor.doc;
+    if (doc.slice(from, to) !== orig) {
+      const i = doc.indexOf(orig);
+      if (!orig || i < 0 || doc.indexOf(orig, i + 1) >= 0) {
+        navigator.clipboard?.writeText(text).catch(() => {});
+        toast('The text changed while the dialog was open, so it was not replaced. Your version is on the clipboard.', 'error', 8000);
+        return false;
+      }
+      to = i + (to - from); from = i;
+    }
+    this.editor.replaceRange(from, to, text);
+    return true;
+  }
+
   private linkDialog() {
     const L = this.editor.lang;
     const cur = this.editor.linkAt();
     if (!L || !cur) return toast('Links can be added in .tex and .typ files', 'info');
+    const origLink = this.editor.doc.slice(cur.from, cur.to);
     const text = h('input', { class: 'input', value: cur.text, placeholder: 'Text to show (optional)' });
     const url = h('input', { class: 'input', value: cur.url, placeholder: 'https://…' });
     const ok = () => {
       let u = url.value.trim();
       if (!u) { toast('Enter a web address', 'error'); return false; }
       if (!/^[a-z]+:/i.test(u)) u = /@/.test(u) && !/\//.test(u) ? `mailto:${u}` : `https://${u}`;
-      this.editor.replaceRange(cur.from, cur.to, RE.linkMarkup(L, u, text.value.trim()));
+      if (!this.replaceStable(cur.from, cur.to, origLink, RE.linkMarkup(L, u, text.value.trim()))) { m.close(); return true; }
       if (L === 'tex') this.ensurePackage('hyperref');
       m.close();
       return true;
@@ -1490,7 +1527,7 @@ export class App {
     const m = modal(cur.url ? 'Edit link' : 'Insert link', h('div', null,
       h('label', { class: 'field' }, h('span', null, 'Text'), text),
       h('label', { class: 'field' }, h('span', null, 'Link to'), url)), [
-      ...(cur.url ? [{ label: 'Remove link', onClick: () => { this.editor.replaceRange(cur.from, cur.to, cur.text || cur.url); } }] : []),
+      ...(cur.url ? [{ label: 'Remove link', onClick: () => { this.replaceStable(cur.from, cur.to, origLink, cur.text || cur.url); } }] : []),
       { label: 'Cancel' },
       { label: cur.url ? 'Update' : 'Insert', primary: true, onClick: ok },
     ]);
@@ -1629,6 +1666,7 @@ export class App {
     const at = pos ?? this.editor.cursor;
     const found = L === 'tex' ? RE.tableAt(doc, at) : null;
     const typFound = L === 'typ' ? RE.typTableAt(doc, at) : null;
+    const origTable = found ? doc.slice(found.from, found.to) : typFound ? doc.slice(typFound.from, typFound.to) : '';
     if (found && /(^|[^\\])%/.test(doc.slice(found.from, found.to))) return toast('This table has % comments inside it, so it is safer to edit it in the source.', 'info');
     if (L === 'typ' && !typFound && /(?<![.\w])table\(/.test(doc.slice(Math.max(0, at - 3000), at + 200)) && this.cursorInTypTable(doc, at))
       return toast('This table uses features the grid can’t show (row spans, vertical lines or computed cells), so it is safer to edit it in the source.', 'info');
@@ -1784,7 +1822,7 @@ export class App {
         sync();
         t.bars = vbars.checked;
         const b = borders.value as RE.Borders;
-        if (typFound) { this.editor.replaceRange(typFound.from, typFound.to, RE.typstTableOut(t, b, typFound.typ)); return; }
+        if (typFound) { this.replaceStable(typFound.from, typFound.to, origTable, RE.typstTableOut(t, b, typFound.typ)); return; }
         if (L === 'typ') {
           this.insertBlock(`#figure(\n  ${RE.typstTable(t, b)},\n  caption: [${cap.value}],\n) <${label.value}>`);
           return;
@@ -1794,7 +1832,7 @@ export class App {
           if (b === 'booktabs') this.ensurePackage('booktabs');
           if (needsMultirow || t.rows.some((r) => r.cells.some((c) => /\\multirow\{/.test(c)))) this.ensurePackage('multirow');
         };
-        if (found) { this.editor.replaceRange(found.from, found.to, RE.serializeTable(t, b)); pkgs(); return; }
+        if (found) { if (this.replaceStable(found.from, found.to, origTable, RE.serializeTable(t, b))) pkgs(); return; }
         const body = RE.serializeTable({ ...t, indent: '  ' }, b);
         const text = `\\begin{table}[htbp]\n  \\centering\n  ${body}\n  \\caption{${cap.value}}\n  \\label{${label.value}}\n\\end{table}`;
         this.insertBlock(text); pkgs();

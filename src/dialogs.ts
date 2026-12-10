@@ -162,6 +162,7 @@ function githubDialog(app: App) {
     const link = app.project!.github!;
     if (!(await confirmDialog('Pull from GitHub', 'Replace the project files with the version on GitHub? Your current state is saved to History first.', 'Pull'))) return;
     try {
+      await app.saveNow();
       await store.takeSnapshot(app.project!.id, 'Before GitHub pull');
       const pr = progressOverlay(`Pulling ${link.owner}/${link.repo}`, m.el.querySelector('.modal') as HTMLElement);
       pr.set('Reading the repository…');
@@ -480,6 +481,7 @@ async function historyDrawer(app: App, el: HTMLElement, head: (t: string, ...x: 
   el.replaceChildren(head('History', h('button', { class: 'icon-btn', title: 'Save a labelled version now', onclick: async () => {
     const label = await promptDialog('Save version', 'Label', 'Draft ' + new Date().toLocaleDateString(), 'Save');
     if (label === null) return;
+    await app.saveNow();
     await store.takeSnapshot(pid, label || undefined);
     historyDrawer(app, el, head);
   } }, '＋ Save version')), list);
@@ -538,6 +540,7 @@ function showSnapshot(app: App, s: store.Snapshot, prev?: store.Snapshot) {
 }
 
 export async function restoreSnapshot(app: App, s: store.Snapshot) {
+  await app.saveNow();
   await store.takeSnapshot(app.project!.id, 'Before restore');
   for (const p of [...app.files.keys()]) if (!(p in s.files)) await app.removeFile(p, 'ui');
   for (const [p, c] of Object.entries(s.files)) app.setFile(p, c, 'ui');

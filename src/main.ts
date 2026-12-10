@@ -474,7 +474,13 @@ const api: AgentApi = {
   },
   async renameFile({ from, to, projectId }) {
     const t = await target(projectId);
-    if (t.live) await app.renamePath(cleanPath(from), cleanPath(to)); else await store.renameFile(t.project.id, cleanPath(from), cleanPath(to));
+    const a = cleanPath(from), b = cleanPath(to);
+    if (t.live) {
+      const has = (p: string) => [...app.files.keys()].some((k) => k === p || k.startsWith(p + '/'));
+      if (!has(a)) throw new Error(`${from} does not exist`);
+      if (a !== b && has(b)) throw new Error(`${to} already exists`);
+      await app.renamePath(a, b);
+    } else await store.renameFile(t.project.id, a, b);
     return { renamed: `${from} → ${to}` };
   },
   async setMainFile({ path, projectId }) {
@@ -514,7 +520,7 @@ const api: AgentApi = {
     }
     return hits;
   },
-  async saveVersion({ label, projectId }) { const t = await target(projectId); const s = await store.takeSnapshot(t.project.id, label); return { id: s?.id, label }; },
+  async saveVersion({ label, projectId }) { const t = await target(projectId); if (t.live) await app.saveNow(); const s = await store.takeSnapshot(t.project.id, label); return { id: s?.id, label }; },
   async listVersions({ projectId }) { const t = await target(projectId); return (await store.listSnapshots(t.project.id)).map((s) => ({ id: s.id, time: new Date(s.time).toISOString(), label: s.label, auto: s.auto, files: Object.keys(s.files).length })); },
   async restoreVersion({ versionId, projectId }) {
     const t = await target(projectId);
