@@ -708,6 +708,14 @@ export class App {
     this.editor.onFiles = (files) => this.insertImages(files);
     this.editor.onEditTable = (pos) => this.tableEditor(pos);
     this.editor.onNotice = (msg) => toast(msg, 'info');
+    this.editor.onBubble = (a) => {
+      if (a === 'link') this.linkDialog();
+      else if (a === 'math') this.editor.wrap('$', '$');
+      else if (a === 'comment') this.commentOnLine();
+      else this.editor.toggleFormat(a);
+    };
+    this.editor.onSlash = (id) => this.slashAct(id);
+    this.editor.onNeedPackage = (pkg) => this.ensurePackage(pkg);
     this.editor.fileUrl = (p) => this.fileUrl(p);
     this.editor.setVisual(settings.get().visualMode);
     this.editor.onTrackChange = (path, list) => { this.saveTrackSoon(path, list); };
@@ -799,6 +807,7 @@ export class App {
       case 'bullets': ed.list('itemize'); break;
       case 'numbers': ed.list('enumerate'); break;
       case 'toggleComment': ed.toggleLineComment(); break;
+      case 'slash': ed.slashMenu(); break;
       default: if (a.startsWith('style:')) ed.setStyle(a.slice(6) as RE.BlockStyle);
     }
   }
@@ -1100,13 +1109,85 @@ export class App {
   get drawerElement() { return this.drawerEl; }
 
   // ---------- insert helpers ----------
+  /** The symbol palette: search by name or meaning, recent symbols first; adds $…$ and packages as needed. */
   private symbolPalette() {
-    import('./latex-data').then(({ SYMBOLS }) => {
-      const body = h('div', null, ...Object.entries(SYMBOLS).map(([group, syms]) => h('div', { style: 'margin-bottom:12px' },
-        h('div', { class: 'small muted', style: 'margin-bottom:4px;font-weight:600' }, group),
-        h('div', { class: 'symbol-grid' }, syms.map(([ch, cmd]) => h('button', { title: cmd, onclick: () => { this.editor.insert(cmd + (/[a-zA-Z]$/.test(cmd) ? ' ' : '')); m.close(); } }, ch))))));
-      const m = modal('Symbols', body, [], { wide: true });
+    const L = this.editor.lang;
+    if (!L) return toast('Symbols can be inserted in .tex and .typ files', 'info');
+    import('./latex-data').then(({ SYMBOLS, SYMBOL_WORDS, SYMBOL_PKG }) => {
+      const KEY = 'otl-recent-symbols';
+      const recent: string[] = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch { return []; } })();
+      const all = Object.entries(SYMBOLS).flatMap(([group, list]) => list.map(([ch, cmd]) => ({ group, ch, cmd, hay: `${ch} ${cmd} ${cmd.replace(/[\\{}^_[\]]/g, ' ')} ${SYMBOL_WORDS[cmd] || ''} ${group}`.toLowerCase() })));
+      const q = h('input', { class: 'input sym-search', placeholder: 'Search: “alpha”, “arrow”, “less or equal”, “real numbers”, “fraction”…' }) as HTMLInputElement;
+      const body = h('div', { class: 'sym-body' });
+      const tip = h('div', { class: 'small muted sym-tip' }, L === 'tex' ? 'Outside maths the symbol is wrapped in $…$; packages it needs are added to the preamble.' : 'Inserted as Typst maths (wrapped in $…$ outside maths).');
+      const insert = async (cmd: string) => {
+        m.close();
+        localStorage.setItem(KEY, JSON.stringify([cmd, ...recent.filter((x) => x !== cmd)].slice(0, 16)));
+        const doc = this.editor.doc, pos = this.editor.cursor;
+        const ctx = doc.slice(Math.max(0, pos - 4000), pos);
+        const inMath = !!RE.mathAt(ctx, ctx.length, L);
+        let text = cmd, hole = -1;
+        if (L === 'typ') { const { mathToTypst } = await import('./tex-to-typst'); text = mathToTypst(cmd).trim(); }
+        else {
+          hole = cmd.search(/\{\}|\[\]|\(\s+\\right|\[\s+\\right|\\lvert \\|\\lVert \\|\\lfloor \\|\\lceil \\|\{pmatrix\}\s/);
+          if (hole >= 0) hole += cmd.slice(hole).match(/^(\{|\[|\(\s|\[\s|\\lvert |\\lVert |\\lfloor |\\lceil |\{pmatrix\}\s)/)![0].length;
+          if (/\\[a-zA-Z]+$/.test(text) && inMath) text += ' ';
+          if (SYMBOL_PKG[cmd]) this.ensurePackage(SYMBOL_PKG[cmd]);
+        }
+        const wrapped = inMath ? text : `$${text}$`;
+        const at = hole >= 0 ? hole + (inMath ? 0 : 1) : wrapped.length;
+        this.editor.replaceRange(pos, pos, wrapped, [at, at]);
+      };
+      const tile = (x: (typeof all)[number]) => h('button', { class: 'sym-tile', title: `${x.cmd}${SYMBOL_WORDS[x.cmd] ? ' — ' + SYMBOL_WORDS[x.cmd] : ''}${SYMBOL_PKG[x.cmd] && L === 'tex' ? ` (needs ${SYMBOL_PKG[x.cmd]})` : ''}`, onclick: () => insert(x.cmd) },
+        h('span', { class: 'sym-ch' }, x.ch), h('span', { class: 'sym-cmd' }, x.cmd.replace(/\{\}|\[\]/g, '').replace(/\\begin\{(\w+)\}.*/, '$1')));
+      let shown: typeof all = [];
+      const render = () => {
+        const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        body.replaceChildren();
+        if (!words.length) {
+          const rec = recent.map((c) => all.find((x) => x.cmd === c)).filter(Boolean) as typeof all;
+          shown = rec.length ? rec : all;
+          if (rec.length) body.append(h('div', { class: 'sym-group' }, 'Recently used'), h('div', { class: 'sym-grid' }, rec.map(tile)));
+          for (const g of Object.keys(SYMBOLS)) body.append(h('div', { class: 'sym-group' }, g), h('div', { class: 'sym-grid' }, all.filter((x) => x.group === g).map(tile)));
+          return;
+        }
+        shown = all.filter((x) => words.every((w) => x.hay.includes(w)));
+        // Exact command names first: "in" should find \in before \int.
+        shown.sort((a, b) => Number(b.cmd === '\\' + words[0]) - Number(a.cmd === '\\' + words[0]));
+        body.append(shown.length ? h('div', { class: 'sym-grid' }, shown.map(tile)) : h('div', { class: 'muted', style: 'padding:12px' }, 'No symbol matches. Try a name like “alpha” or a meaning like “subset”.'));
+      };
+      q.addEventListener('input', render);
+      q.addEventListener('keydown', (e) => { if (e.key === 'Enter' && q.value.trim() && shown[0]) { e.preventDefault(); insert(shown[0].cmd); } });
+      render();
+      const m = modal('Symbols', h('div', { class: 'sym-pal' }, q, body, tip), [], { wide: true });
+      q.focus();
     });
+  }
+
+  /** An entry from the "/" insert menu (the "/query" has already been removed). */
+  private slashAct(id: string) {
+    const ed = this.editor, typ = ed.lang === 'typ';
+    const blk = (t: string) => { const i = t.indexOf('|'); this.insertBlock(t.replace('|', ''), i < 0 ? undefined : [i, i]); };
+    switch (id) {
+      case 'h1': ed.setStyle('section'); break;
+      case 'h2': ed.setStyle('subsection'); break;
+      case 'h3': ed.setStyle('subsubsection'); break;
+      case 'bullets': ed.list('itemize'); break;
+      case 'numbers': ed.list('enumerate'); break;
+      case 'table': this.tableEditor(); break;
+      case 'image': this.insertFigure(); break;
+      case 'equation': blk(typ ? '$ | $' : '\\begin{equation}\n  |\n\\end{equation}'); break;
+      case 'math': ed.wrap('$', '$'); break;
+      case 'cite': this.citePicker(); break;
+      case 'ref': this.refPicker(); break;
+      case 'symbols': this.symbolPalette(); break;
+      case 'link': this.linkDialog(); break;
+      case 'footnote': ed.wrap(typ ? '#footnote[' : '\\footnote{', typ ? ']' : '}'); break;
+      case 'quote': blk(typ ? '#quote(block: true)[\n  |\n]' : '\\begin{quote}\n  |\n\\end{quote}'); break;
+      case 'code': blk(typ ? '```\n|\n```' : '\\begin{verbatim}\n|\n\\end{verbatim}'); break;
+      case 'pagebreak': blk(typ ? '#pagebreak()\n|' : '\\newpage\n|'); break;
+      case 'toc': blk(typ ? '#outline()\n|' : '\\tableofcontents\n|'); break;
+    }
   }
 
   // ---------- Word-style editing ----------
@@ -1495,14 +1576,24 @@ export class App {
     const L = this.editor.lang;
     if (!L) return toast('Cross-references can be added in .tex and .typ files', 'info');
     const info: T.LabelInfo[] = L === 'typ' ? T.labels(this.fileRecord()).map((l) => ({ label: l, kind: 'other' as const, text: '', file: '' })) : T.labelInfo(this.fileRecord());
+    // Headings, captioned figures/tables and equations without a label: picking one adds the label too.
+    type Item = T.LabelInfo & { add?: T.Unlabelled };
+    const items: Item[] = [...info, ...(L === 'tex' ? T.unlabelled(this.fileRecord()).map((u) => ({ label: '', kind: u.kind, text: u.text, file: u.file, add: u })) : [])];
     const icon = { figure: '🖼', table: '▦', equation: '∑', section: '§', other: '🏷' };
     const word = { figure: 'Fig.~', table: 'Table~', equation: 'Eq.~', section: 'Section~', other: '' };
     const amsmath = [...this.files.values()].some((c) => typeof c === 'string' && /\\usepackage(\[[^\]]*\])?\{[^}]*\b(amsmath|mathtools)\b/.test(c));
-    this.pickList('Insert cross-reference', info, {
+    this.pickList<Item>('Insert cross-reference', items, {
       placeholder: 'Search labels, captions and headings…',
       text: (l) => `${l.label} ${l.kind} ${l.text}`,
-      render: (l) => [h('div', { class: 'pick-title' }, `${icon[l.kind]} `, l.text || l.label), h('div', { class: 'pick-meta' }, l.kind === 'other' ? '' : l.kind, h('code', null, l.label))],
+      render: (l) => [h('div', { class: 'pick-title' }, `${icon[l.kind]} `, l.text || l.label),
+        h('div', { class: 'pick-meta' }, l.kind === 'other' ? '' : l.kind, l.add ? h('span', { class: 'pick-add' }, '＋ adds a label') : h('code', null, l.label), l.add && l.file !== this.current ? ` · ${l.file}` : '')],
       onPick: ([l]) => {
+        if (l.add) {
+          l.label = T.newLabel(l.add, new Set(T.labels(this.fileRecord())));
+          const ins = `\\label{${l.label}}`;
+          if (l.add.file === this.current) this.editor.insertAt(l.add.at, ins);
+          else { const c = this.files.get(l.add.file) as string; this.setFile(l.add.file, c.slice(0, l.add.at) + ins + c.slice(l.add.at), 'ui'); }
+        }
         if (L === 'typ') return this.editor.insert(`@${l.label}`);
         const doc = this.editor.doc, pos = this.editor.cursor;
         const typed = /(Fig(ure)?s?\.?|Tables?|Tab\.|Eqs?\.?|Equations?|Sections?|Sec\.|Chapters?|Appendix)\s*~?$/i.test(doc.slice(Math.max(0, pos - 14), pos));
@@ -1510,7 +1601,7 @@ export class App {
         const pre = typed ? (/~$/.test(doc.slice(pos - 1, pos)) || /\s$/.test(doc.slice(pos - 1, pos)) ? '' : '~') : (doc.slice(pos - 1, pos) && !/\s/.test(doc.slice(pos - 1, pos)) ? ' ' : '') + word[l.kind];
         this.editor.insert(pre + ref);
       },
-      empty: h('div', { class: 'muted', style: 'padding:12px' }, info.length ? 'Nothing matches.' : 'No labels yet. Figures and tables inserted from the toolbar get a label automatically; you can also add \\label{name} after a heading or caption.'),
+      empty: h('div', { class: 'muted', style: 'padding:12px' }, items.length ? 'Nothing matches.' : 'No labels yet. Figures and tables inserted from the toolbar get a label automatically; you can also add \\label{name} after a heading or caption.'),
     });
   }
 

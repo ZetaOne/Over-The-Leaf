@@ -306,6 +306,14 @@ export interface Settings {
   stopOnFirstError: boolean;
   /** Visual (rich) view of LaTeX in the editor */
   visualMode: boolean;
+  /** "- ", "1. ", "# " and quotes turn into LaTeX as you type; "/" opens the insert menu. */
+  autoFormat: boolean;
+  /** Formatting bubble over selected text. */
+  selectionBar: boolean;
+  /** Rendered preview above the maths being edited. */
+  mathPreview: boolean;
+  /** Keep bold, links, lists, tables… when pasting from Word, Docs or web pages. */
+  richPaste: boolean;
 }
 
 const DEFAULTS: Settings = {
@@ -339,6 +347,10 @@ const DEFAULTS: Settings = {
   draftMode: false,
   stopOnFirstError: false,
   visualMode: false,
+  autoFormat: true,
+  selectionBar: true,
+  mathPreview: true,
+  richPaste: true,
 };
 
 const SETTINGS_KEY = 'otl-settings';

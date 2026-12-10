@@ -78,10 +78,52 @@ export const SYMBOLS: Record<string, [string, string][]> = {
     ['∅', '\\emptyset'], ['∪', '\\cup'], ['∩', '\\cap'], ['ℕ', '\\mathbb{N}'], ['ℤ', '\\mathbb{Z}'], ['ℚ', '\\mathbb{Q}'],
     ['ℝ', '\\mathbb{R}'], ['ℂ', '\\mathbb{C}'], ['ℵ', '\\aleph'], ['ℏ', '\\hbar'], ['ℓ', '\\ell'], ['∴', '\\therefore'],
   ],
+  'Sets & more': [
+    ['∖', '\\setminus'], ['⊊', '\\subsetneq'], ['≅', '\\cong'], ['≺', '\\prec'], ['≻', '\\succ'], ['⩽', '\\leqslant'], ['⩾', '\\geqslant'],
+    ['≜', '\\triangleq'], ['⊢', '\\vdash'], ['⊨', '\\models'], ['∠', '\\angle'], ['△', '\\triangle'], ['°', '^\\circ'], ['′', '^\\prime'],
+    ['ℜ', '\\Re'], ['ℑ', '\\Im'], ['℘', '\\wp'], ['⋂', '\\bigcap'], ['⋃', '\\bigcup'], ['⨁', '\\bigoplus'], ['⋆', '\\star'], ['∗', '\\ast'],
+  ],
+  Structures: [
+    ['a⁄b', '\\frac{}{}'], ['x²', '^{}'], ['xᵢ', '_{}'], ['ⁿ√', '\\sqrt[]{}'], ['(ⁿₖ)', '\\binom{}{}'], ['lim', '\\lim_{}'],
+    ['∑ᵢⁿ', '\\sum_{}^{}'], ['∫ₐᵇ', '\\int_{}^{}'], ['( )', '\\left( \\right)'], ['[ ]', '\\left[ \\right]'], ['|x|', '\\lvert \\rvert'],
+    ['‖x‖', '\\lVert \\rVert'], ['⌊x⌋', '\\lfloor \\rfloor'], ['⌈x⌉', '\\lceil \\rceil'], ['abc', '\\text{}'], ['𝐱', '\\mathbf{}'],
+    ['𝒜', '\\mathcal{}'], ['(⋱)', '\\begin{pmatrix}  \\end{pmatrix}'],
+  ],
   Accents: [
     ['â', '\\hat{a}'], ['ā', '\\bar{a}'], ['a⃗', '\\vec{a}'], ['ã', '\\tilde{a}'], ['ȧ', '\\dot{a}'], ['ä', '\\ddot{a}'],
     ['a̅', '\\overline{a}'], ['…', '\\ldots'], ['⋯', '\\cdots'], ['⋮', '\\vdots'], ['⋱', '\\ddots'], ['⟨⟩', '\\langle \\rangle'],
   ],
+};
+
+/** Extra search words for symbols (the command name and group are always searched). */
+export const SYMBOL_WORDS: Record<string, string> = {
+  '\\pm': 'plus minus', '\\mp': 'minus plus', '\\times': 'multiply cross product', '\\div': 'divide division', '\\cdot': 'dot multiply product',
+  '\\circ': 'compose ring', '\\sum': 'sum sigma series', '\\prod': 'product pi', '\\int': 'integral', '\\iint': 'double integral', '\\oint': 'contour integral',
+  '\\partial': 'partial derivative', '\\nabla': 'gradient del nabla', '\\sqrt{}': 'square root', '\\infty': 'infinity infinite',
+  '\\leq': 'less than or equal', '\\geq': 'greater than or equal', '\\neq': 'not equal different', '\\approx': 'approximately about',
+  '\\equiv': 'equivalent identical congruent', '\\sim': 'similar tilde distributed', '\\propto': 'proportional', '\\ll': 'much less', '\\gg': 'much greater',
+  '\\in': 'element member belongs', '\\notin': 'not element', '\\subset': 'subset', '\\subseteq': 'subset equal', '\\perp': 'perpendicular orthogonal',
+  '\\rightarrow': 'arrow right to', '\\leftarrow': 'arrow left', '\\Rightarrow': 'implies double arrow', '\\mapsto': 'maps to', '\\implies': 'implies then',
+  '\\iff': 'if and only if equivalent', '\\forall': 'for all every', '\\exists': 'there exists some', '\\neg': 'not negation', '\\wedge': 'and conjunction',
+  '\\vee': 'or disjunction', '\\emptyset': 'empty set', '\\cup': 'union', '\\cap': 'intersection', '\\mathbb{N}': 'natural numbers',
+  '\\mathbb{Z}': 'integers', '\\mathbb{Q}': 'rationals rational numbers', '\\mathbb{R}': 'real numbers reals', '\\mathbb{C}': 'complex numbers',
+  '\\hbar': 'planck h bar', '\\ell': 'script l length', '\\therefore': 'therefore so', '\\hat{a}': 'hat estimate', '\\bar{a}': 'bar mean average',
+  '\\vec{a}': 'vector arrow', '\\tilde{a}': 'tilde', '\\dot{a}': 'dot time derivative', '\\ddot{a}': 'double dot second derivative',
+  '\\ldots': 'dots ellipsis', '\\cdots': 'centered dots ellipsis', '\\langle \\rangle': 'angle brackets expectation bra ket',
+  '\\setminus': 'set minus difference', '\\cong': 'congruent isomorphic', '^\\circ': 'degree degrees', '^\\prime': 'prime derivative',
+  '\\frac{}{}': 'fraction divide over', '^{}': 'superscript power exponent', '_{}': 'subscript index', '\\sqrt[]{}': 'nth root',
+  '\\binom{}{}': 'binomial choose', '\\lim_{}': 'limit', '\\sum_{}^{}': 'sum with limits', '\\int_{}^{}': 'definite integral limits',
+  '\\left( \\right)': 'parentheses brackets big', '\\lvert \\rvert': 'absolute value modulus', '\\lVert \\rVert': 'norm',
+  '\\lfloor \\rfloor': 'floor', '\\lceil \\rceil': 'ceiling', '\\text{}': 'text words in maths', '\\mathbf{}': 'bold vector',
+  '\\mathcal{}': 'calligraphic script', '\\begin{pmatrix}  \\end{pmatrix}': 'matrix', '\\triangleq': 'defined as equal by definition',
+};
+
+/** Packages a symbol needs beyond plain LaTeX. */
+export const SYMBOL_PKG: Record<string, string> = {
+  '\\mathbb{N}': 'amssymb', '\\mathbb{Z}': 'amssymb', '\\mathbb{Q}': 'amssymb', '\\mathbb{R}': 'amssymb', '\\mathbb{C}': 'amssymb',
+  '\\nexists': 'amssymb', '\\therefore': 'amssymb', '\\subsetneq': 'amssymb', '\\leqslant': 'amssymb', '\\geqslant': 'amssymb', '\\triangleq': 'amssymb',
+  '\\implies': 'amsmath', '\\iff': 'amsmath', '\\iint': 'amsmath', '\\binom{}{}': 'amsmath', '\\text{}': 'amsmath', '\\lvert \\rvert': 'amsmath',
+  '\\lVert \\rVert': 'amsmath', '\\begin{pmatrix}  \\end{pmatrix}': 'amsmath',
 };
 
 export { TEMPLATES } from './templates';

@@ -142,6 +142,50 @@ export function labelInfo(files: Record<string, FileContent>): LabelInfo[] {
   return out.sort((a, b) => a.label.localeCompare(b.label));
 }
 
+export interface Unlabelled { kind: 'section' | 'figure' | 'table' | 'equation'; text: string; file: string; at: number }
+
+/** Headings, captioned figures/tables and numbered equations that have no \label yet; `at` is where one goes. */
+export function unlabelled(files: Record<string, FileContent>): Unlabelled[] {
+  const out: Unlabelled[] = [];
+  const close = (c: string, open: number) => { let d = 0; for (let i = open; i < c.length && i < open + 4000; i++) { if (c[i] === '\\') { i++; continue; } if (c[i] === '{') d++; else if (c[i] === '}' && --d === 0) return i; } return -1; };
+  const commented = (c: string, i: number) => /(^|[^\\])%/.test(c.slice(c.lastIndexOf('\n', i - 1) + 1, i));
+  for (const [file, c] of Object.entries(files)) {
+    if (typeof c !== 'string' || !file.endsWith('.tex')) continue;
+    const body = c.indexOf('\\begin{document}');
+    for (const m of c.matchAll(/\\(chapter|section|subsection|subsubsection)\{/g)) {
+      if (m.index! < body || commented(c, m.index!)) continue;
+      const e = close(c, m.index! + m[0].length - 1);
+      if (e < 0 || /^\s*\\label\{/.test(c.slice(e + 1, e + 200))) continue;
+      out.push({ kind: 'section', text: plainField(c.slice(m.index! + m[0].length, e)), file, at: e + 1 });
+    }
+    for (const m of c.matchAll(/\\begin\{(figure|table|equation)(\*?)\}/g)) {
+      if (commented(c, m.index!) || (m[1] === 'equation' && m[2])) continue;
+      const endTag = `\\end{${m[1]}${m[2]}}`, start = m.index! + m[0].length, end = c.indexOf(endTag, start);
+      if (end < 0) continue;
+      const inner = c.slice(start, end);
+      if (/\\label\{/.test(inner)) continue;
+      if (m[1] === 'equation') { out.push({ kind: 'equation', text: inner.trim().replace(/\s+/g, ' ').slice(0, 80), file, at: start }); continue; }
+      const cap = /\\caption(\[[^\]]*\])?\{/.exec(inner);
+      if (!cap) continue;
+      const ce = close(c, start + cap.index + cap[0].length - 1);
+      if (ce < 0) continue;
+      out.push({ kind: m[1] as 'figure' | 'table', text: plainField(c.slice(start + cap.index + cap[0].length, ce)).slice(0, 120), file, at: ce + 1 });
+    }
+  }
+  return out;
+}
+
+/** A readable, unused label for `u`: sec:results, fig:growth-curves, eq:3, … */
+export function newLabel(u: Unlabelled, taken: Set<string>): string {
+  const pre = { section: 'sec', figure: 'fig', table: 'tab', equation: 'eq' }[u.kind];
+  const words = u.kind === 'equation' ? [] : u.text.toLowerCase().replace(/\\[a-z]+/g, ' ').match(/[a-z0-9]+/g)?.filter((w) => !/^(the|a|an|of|and|in|on|for|to|with)$/.test(w)).slice(0, 3) || [];
+  const base = `${pre}:${words.join('-') || '1'}`;
+  let l = base, n = 2;
+  while (taken.has(l)) l = `${base}-${n++}`;
+  if (u.kind === 'equation') { n = 1; while (taken.has(`eq:${n}`)) n++; l = `eq:${n}`; }
+  return l;
+}
+
 /** Approximate word count in the spirit of texcount. */
 /** Word count for Typst: drop comments, maths, code (#...) and markup, then count as text. */
 export function typstWordCount(src: string) {

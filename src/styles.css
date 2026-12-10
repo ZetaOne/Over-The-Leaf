@@ -416,3 +416,17 @@ body.sc-window #app { height: 100vh; }
 .sc-progress { border-top: 1px solid var(--border); padding: 8px 12px; font-size: 11px; color: var(--fg-2); display: flex; flex-direction: column; gap: 5px; }
 .sc-bar { height: 5px; border-radius: 3px; background: var(--bg-3); overflow: hidden; }
 .sc-bar-fill { height: 100%; background: var(--accent); transition: width .4s; }
+
+/* ---------- symbol palette ---------- */
+.sym-pal { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.sym-search { width: 100%; }
+.sym-body { max-height: min(60vh, 560px); overflow-y: auto; padding-right: 4px; }
+.sym-group { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--fg-2); margin: 10px 0 5px; }
+.sym-group:first-child { margin-top: 0; }
+.sym-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(68px, 1fr)); gap: 4px; }
+.sym-tile { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 2px 4px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; min-width: 0; }
+.sym-tile:hover, .sym-tile:focus-visible { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); }
+.sym-ch { font-size: 19px; line-height: 1.2; font-family: 'STIX Two Math', 'Cambria Math', 'Latin Modern Math', serif; white-space: nowrap; }
+.sym-cmd { font: 10px var(--font-mono, ui-monospace, monospace); color: var(--fg-2); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sym-tip { margin-top: 2px; }
+.pick-add { color: var(--accent); font-weight: 600; font-size: 11px; }

@@ -103,12 +103,8 @@ function scan(doc: Text) {
         const endTag = `\\end{${env[1]}}`;
         const close = s.indexOf(endTag, envEnd);
         if (close > 0) {
-          let body = s.slice(envEnd, close);
+          const body = displayBody(env[1], s.slice(envEnd, close));
           const star = env[1].endsWith('*');
-          const base = env[1].replace('*', '');
-          if (/^(align|flalign|eqnarray)$/.test(base)) body = `\\begin{aligned}${body.replace(/&\s*=\s*&/g, '&=')}\\end{aligned}`;
-          else if (base === 'gather') body = `\\begin{gathered}${body}\\end{gathered}`;
-          else if (base === 'multline') body = `\\begin{gathered}${body}\\end{gathered}`;
           pushDisplay(doc, toks, i, close + endTag.length, body, star ? undefined : env[1]);
           i = close + endTag.length; continue;
         }
@@ -202,6 +198,28 @@ function findDollar(s: string, from: number): number {
     if (s[k] === '$') return k;
   }
   return -1;
+}
+
+/** The body of a display-maths environment, in a form KaTeX renders (align → aligned, …). */
+export function displayBody(env: string, body: string): string {
+  const base = env.replace('*', '');
+  if (/^(align|flalign|eqnarray)$/.test(base)) return `\\begin{aligned}${body.replace(/&\s*=\s*&/g, '&=')}\\end{aligned}`;
+  if (base === 'gather' || base === 'multline') return `\\begin{gathered}${body}\\end{gathered}`;
+  return body;
+}
+
+/** \newcommand / \DeclareMathOperator macros defined in a document, for KaTeX. */
+export const docMacros = (doc: Text) => scan(doc).macros;
+
+/** Render maths into `el` with KaTeX (loaded on first use). Labels and \nonumber are dropped. */
+export function renderMath(el: HTMLElement, tex: string, display: boolean, macros: Record<string, string> = {}) {
+  const clean = tex.replace(/\\label\{[^}]*\}/g, '').replace(/\\(nonumber|notag)\b/g, '').replace(/%[^\n]*/g, '');
+  const draw = (k: Katex) => {
+    el.textContent = '';
+    try { k.render(clean, el, { displayMode: display, throwOnError: false, macros: { ...macros }, strict: 'ignore', trust: false }); }
+    catch { el.textContent = clean; }
+  };
+  if (katex) draw(katex); else { el.textContent = clean; loadKatex().then(draw); }
 }
 
 /** Display maths renders as a block when it fills whole lines, otherwise inline (display style). */

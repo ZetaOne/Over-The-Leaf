@@ -1,9 +1,9 @@
-import { EditorState, EditorSelection, Compartment, StateEffect, StateField, RangeSet, type Extension } from '@codemirror/state';
+import { EditorState, EditorSelection, Compartment, StateEffect, StateField, RangeSet, Transaction, type Extension } from '@codemirror/state';
 import {
   EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection,
   dropCursor, rectangularSelection, crosshairCursor, highlightSpecialChars, gutter, GutterMarker,
 } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, indentWithTab, undo, redo } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentWithTab, undo, redo, isolateHistory } from '@codemirror/commands';
 import {
   StreamLanguage, syntaxHighlighting, HighlightStyle, bracketMatching, foldGutter, foldKeymap,
   foldService, indentOnInput,
@@ -12,7 +12,7 @@ import { stex } from '@codemirror/legacy-modes/mode/stex';
 import { typst_lezer } from 'codemirror-lang-typst/lezer';
 import { searchKeymap, highlightSelectionMatches, openSearchPanel } from '@codemirror/search';
 import {
-  autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, snippetCompletion,
+  autocompletion, completionKeymap, startCompletion, closeBrackets, closeBracketsKeymap, snippetCompletion,
   type CompletionContext, type CompletionResult, type Completion,
 } from '@codemirror/autocomplete';
 import { lintGutter, lintKeymap, setDiagnostics, type Diagnostic as CMDiagnostic } from '@codemirror/lint';
@@ -29,6 +29,7 @@ import { trackField, trackConfig, trackExtension, setChanges, untracked, trackAs
 import { visualMode } from './visual';
 import * as RE from './richedit';
 import { keyLabel } from './platform';
+import { autoFormat, mathPreview, selectionBubble, slashSource, type BubbleAct } from './assist';
 
 // ---------- languages ----------
 const latexLang = StreamLanguage.define(stex);
@@ -200,7 +201,7 @@ export class Editor {
   private comp = {
     lang: new Compartment(), keymap: new Compartment(), wrap: new Compartment(), font: new Compartment(),
     spell: new Compartment(), ac: new Compartment(), brackets: new Compartment(), numbers: new Compartment(),
-    readonly: new Compartment(), collab: new Compartment(), track: new Compartment(), visual: new Compartment(),
+    readonly: new Compartment(), collab: new Compartment(), track: new Compartment(), visual: new Compartment(), assist: new Compartment(),
   };
   private trackCfg = { on: false, author: 'Me' };
   private visualOn = false;
@@ -268,6 +269,7 @@ export class Editor {
       this.comp.collab.of(collab || []),
       trackExtension(), this.comp.track.of(trackConfig.of(this.trackCfg)),
       this.comp.visual.of([]),
+      this.comp.assist.of([]),
       baseTheme,
       // In Typst files, pasted LaTeX maths ($..$, \[..\], \(..\), equation/align) becomes Typst maths.
       EditorView.domEventHandlers({
@@ -291,10 +293,10 @@ export class Editor {
             view.dispatch({ changes: { from: sel.from, to: sel.to, insert: RE.linkMarkup(this.lang, plain, view.state.sliceDoc(sel.from, sel.to)) }, userEvent: 'input.paste' });
             return true;
           }
-          if (!this.isTypst) return false;
+          if (!this.isTypst) return this.pasteHtml(e, view);
           const text = e.clipboardData?.getData('text/plain') || '';
           const m = /^\s*(?:\$\$([\s\S]+)\$\$|\$([^$]+)\$|\\\[([\s\S]+)\\\]|\\\(([\s\S]+)\\\)|\\begin\{(?:equation|align|gather)\*?\}([\s\S]+)\\end\{(?:equation|align|gather)\*?\})\s*$/.exec(text);
-          if (!m || !/\\[a-zA-Z]+|[\^_]/.test(text)) return false;
+          if (!m || !/\\[a-zA-Z]+|[\^_]/.test(text)) return this.pasteHtml(e, view);
           e.preventDefault();
           const display = !m[2] && !m[4];
           import('./tex-to-typst').then(({ mathToTypst }) => {
@@ -317,8 +319,51 @@ export class Editor {
 
   /** Typst brings its own completion sources (functions, symbols, math); LaTeX uses ours. */
   private acFor(s: Settings, typ = this.isTypst): Extension {
-    if (!s.autocomplete) return [];
-    return typ ? autocompletion({ activateOnTyping: true }) : autocompletion({ override: [latexCompletions(this.sources)], activateOnTyping: true });
+    const slash = s.autoFormat ? [slashSource(() => this.lang, (id) => this.onSlash?.(id))] : [];
+    if (!s.autocomplete) return slash.length ? autocompletion({ override: slash, activateOnTyping: true }) : [];
+    return typ ? [autocompletion({ activateOnTyping: true }), EditorState.languageData.of(() => slash.map((autocomplete) => ({ autocomplete })))]
+      : autocompletion({ override: [...slash, latexCompletions(this.sources)], activateOnTyping: true });
+  }
+
+  /** Writing aids for .tex/.typ files: auto-format, the selection bubble and the maths preview. */
+  private assistFor(s: Settings, path = this.path): Extension {
+    const tex = !!path && /\.(tex|ltx)$/.test(path), typ = !!path?.endsWith('.typ');
+    if (!tex && !typ) return [];
+    return [
+      s.autoFormat && tex ? autoFormat(() => this.lang) : [],
+      s.selectionBar ? selectionBubble({ lang: () => this.lang, act: (a) => this.onBubble?.(a) }) : [],
+      s.mathPreview && tex ? mathPreview() : [],
+    ];
+  }
+
+  /** Paste from Word, Docs or a web page: paste the plain text at once, then swap in converted markup
+   *  as a separate undo step (so one undo gives back the plain text). */
+  private pasteHtml(e: ClipboardEvent, view: EditorView): boolean {
+    const L = this.lang, dt = e.clipboardData;
+    if (!L || !settings.get().richPaste || !dt) return false;
+    const html = dt.getData('text/html'), plain = (dt.getData('text/plain') || '').replace(/\r\n?/g, '\n');
+    if (!html || !plain.trim() || dt.types.includes('vscode-editor-data')) return false;
+    // LaTeX or Typst source copied from a page is pasted as it is.
+    if (L === 'tex' && /\\(begin|end|section|usepackage|documentclass)\b|\\[a-zA-Z]+\{|\$[^$\n]+\$/.test(plain)) return false;
+    if (L === 'typ' && /^\s*#(set|show|let|import)\b/m.test(plain)) return false;
+    const sel = view.state.selection.main;
+    const ctx = view.state.doc.sliceString(Math.max(0, sel.from - 4000), sel.from);
+    if (RE.mathAt(ctx, ctx.length, L) || (L === 'tex' && RE.insideEnv(ctx, ctx.length, 'verbatim|lstlisting|minted|comment'))) return false;
+    e.preventDefault();
+    const from = sel.from, path = this.path;
+    view.dispatch({ changes: { from, to: sel.to, insert: plain }, selection: { anchor: from + plain.length }, userEvent: 'input.paste', scrollIntoView: true });
+    import('./htmlpaste').then(({ htmlToMarkup }) => {
+      const out = htmlToMarkup(html, L);
+      if (!out || this.path !== path || out.text === plain) return;
+      if (this.view.state.sliceDoc(from, from + plain.length) !== plain) return;
+      this.view.dispatch({
+        changes: { from, to: from + plain.length, insert: out.text }, selection: { anchor: from + out.text.length },
+        userEvent: 'input.paste', annotations: isolateHistory.of('before'), scrollIntoView: true,
+      });
+      out.packages.forEach((p) => this.onNeedPackage?.(p));
+      this.onNotice?.(`Kept the formatting from the clipboard. ${keyLabel('Mod-z')} gives plain text; ${keyLabel('Mod-Shift-v')} always pastes plain.`);
+    }).catch(() => {});
+    return true;
   }
 
   private keymapFor(s: Settings): Extension {
@@ -332,7 +377,8 @@ export class Editor {
     if (changed.includes('lineWrap')) effects.push(this.comp.wrap.reconfigure(s.lineWrap ? EditorView.lineWrapping : []));
     if (changed.includes('fontSize') || changed.includes('fontFamily')) effects.push(this.comp.font.reconfigure(fontTheme(s)));
     if (changed.includes('spellcheck')) effects.push(this.comp.spell.reconfigure(EditorView.contentAttributes.of({ spellcheck: String(s.spellcheck) })));
-    if (changed.includes('autocomplete')) effects.push(this.comp.ac.reconfigure(this.acFor(s)));
+    if (changed.includes('autocomplete') || changed.includes('autoFormat')) effects.push(this.comp.ac.reconfigure(this.acFor(s)));
+    if (changed.some((k) => k === 'autoFormat' || k === 'selectionBar' || k === 'mathPreview')) effects.push(this.comp.assist.reconfigure(this.assistFor(s)));
     if (changed.includes('closeBrackets')) effects.push(this.comp.brackets.reconfigure(s.closeBrackets ? closeBrackets() : []));
     if (changed.includes('lineNumbers')) effects.push(this.comp.numbers.reconfigure(s.lineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : []));
     if (effects.length) this.view.dispatch({ effects });
@@ -358,6 +404,7 @@ export class Editor {
       this.comp.lang.reconfigure(typ ? typstLang() : path.endsWith('.bib') ? bibtexLang : /\.(tex|sty|cls|ltx|dtx|bbl|def)$/.test(path) ? latexLang : []),
       this.comp.ac.reconfigure(this.acFor(s, typ)),
       this.comp.track.reconfigure(trackConfig.of(this.trackCfg)),
+      this.comp.assist.reconfigure(this.assistFor(s, path)),
       this.comp.visual.reconfigure(this.visualOn && /\.(tex|ltx)$/.test(path) ? visualMode({ fileUrl: (p) => this.fileUrl(p), onEditTable: (pos) => this.onEditTable?.(pos) }) : []),
     ] });
     this.path = path;
@@ -457,12 +504,21 @@ export class Editor {
   }
   get doc() { return this.view.state.doc.toString(); }
   /** Insert without moving the cursor (e.g. a \usepackage line in the preamble). */
-  insertAt(pos: number, text: string) { this.view.dispatch({ changes: { from: pos, insert: text }, userEvent: 'input' }); }
+  insertAt(pos: number, text: string) {
+    // Not an undo step of its own: undoing what needed the package (a pasted link, a figure) must not just remove the package.
+    this.view.dispatch({ changes: { from: pos, insert: text }, userEvent: 'input', annotations: Transaction.addToHistory.of(false) });
+  }
   get cursor() { return this.view.state.selection.main.head; }
   undo() { undo(this.view); this.view.focus(); }
   toggleLineComment() { toggleComment(this.view); this.view.focus(); }
   redo() { redo(this.view); this.view.focus(); }
   onNotice?: (msg: string) => void;
+  /** A button in the selection bubble. */
+  onBubble?: (a: BubbleAct) => void;
+  /** An entry picked from the "/" insert menu. */
+  onSlash?: (id: string) => void;
+  /** Pasted markup needs a package (e.g. hyperref for links). */
+  onNeedPackage?: (pkg: string) => void;
 
   /** Format the current Typst file with typstyle (Shift+Alt+F). */
   async formatTypst() {
@@ -498,6 +554,15 @@ export class Editor {
     const r = this.view.state.selection.main;
     this.view.dispatch({ changes: { from: r.from, to: r.to, insert: text }, selection: { anchor: r.from + text.length } });
     this.view.focus();
+  }
+
+  /** Open the "/" insert menu at the cursor (on a new line if this one has text). */
+  slashMenu() {
+    const v = this.view, sel = v.state.selection.main, line = v.state.doc.lineAt(sel.head);
+    const at = line.text.trim() ? line.to : line.from + line.text.length;
+    v.dispatch({ changes: { from: at, insert: (line.text.trim() ? '\n' : '') + '/' }, selection: { anchor: at + (line.text.trim() ? 2 : 1) }, scrollIntoView: true });
+    v.focus();
+    startCompletion(v);
   }
 
   search() { openSearchPanel(this.view); }

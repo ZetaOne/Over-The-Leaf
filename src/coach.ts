@@ -41,7 +41,8 @@ export class Coach {
     window.addEventListener('focus', () => this.refresh());
     document.addEventListener('pointerdown', (e) => { if (this.habit && (e.target as HTMLElement | null)?.closest?.('.cm-editor')) { this.habit = null; this.refresh(); } }, true);
     // Toolbar buttons marked data-coach="<shortcut id>": using the mouse for something that has a shortcut.
-    document.addEventListener('click', (e) => {
+    // pointerdown, not click: the selection bubble acts on mousedown and is redrawn before any click.
+    document.addEventListener('pointerdown', (e) => {
       const b = (e.target as HTMLElement | null)?.closest?.('[data-coach]') as HTMLElement | null;
       if (b && !b.closest('.sc-panel')) { this.mouse = { id: b.dataset.coach!, at: Date.now() }; this.refresh(); }
     }, true);

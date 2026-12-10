@@ -61,7 +61,7 @@ export type AppAction =
   | 'compile' | 'syncToPdf' | 'comments' | 'history' | 'visual' | 'track' | 'link' | 'figure' | 'table' | 'cite' | 'ref'
   | 'symbols' | 'inlineMath' | 'displayMath' | 'lineComment' | 'logs' | 'downloadPdf' | 'zoomIn' | 'zoomOut' | 'wordCount'
   | 'newFile' | 'upload' | 'settings' | 'formatTypst' | 'bold' | 'italic' | 'underline' | 'mono' | 'bullets' | 'numbers'
-  | 'style:p' | 'style:section' | 'style:subsection' | 'style:subsubsection' | 'style:paragraph' | 'toggleComment';
+  | 'style:p' | 'style:section' | 'style:subsection' | 'style:subsubsection' | 'style:paragraph' | 'toggleComment' | 'slash';
 
 export interface Host { view: EditorView | null; act(a: AppAction): void }
 
@@ -126,12 +126,16 @@ export const SHORTCUTS: Shortcut[] = [
     when: (c) => (c.list ? (/\\item\s*$/.test(c.before) ? 0.4 : 0.9) : 0) },
   { id: 'listExit', title: 'End the list', group: 'Paragraphs & lists', keys: ['Enter'], gesture: 'on an empty item', desc: 'Enter on an empty item ends the list (or steps out of a nested list).', words: 'leave exit stop list outdent', langs: ['tex', 'typ'],
     when: (c) => (c.list && /\\item\s*$|^\s*[-+]\s*$/.test(c.before) ? 0.95 : c.list ? 0.4 : 0) },
+  { id: 'autoFormat', title: 'Lists and headings as you type', group: 'Paragraphs & lists', gesture: '- , 1. or # then Space', desc: 'At the start of a line, “- ” starts a bulleted list, “1. ” a numbered one, “# ” / “## ” / “### ” a heading, and "quotes" become ``quotes’’. Backspace straight away puts back what you typed.', words: 'markdown auto format bullet dash hash quotes smart', langs: ['tex'],
+    when: (c) => (c.lineEmpty && !c.list && !c.math ? 0.5 : /^\s*(-|\*|1\.|#{1,3})$/.test(c.before) ? 0.95 : 0) },
   { id: 'indent', title: 'Indent', group: 'Paragraphs & lists', keys: ['Mod-]', 'Tab'], desc: 'Indent the selected lines.', words: 'tab indent more', run: ed(indentMore),
     when: (c) => (c.list || c.table ? 0.3 : 0) },
   { id: 'outdent', title: 'Outdent', group: 'Paragraphs & lists', keys: ['Mod-[', 'Shift-Tab'], desc: 'Indent the selected lines less.', words: 'dedent unindent less', run: ed(indentLess),
     when: (c) => (c.list ? 0.25 : 0) },
 
   // ---------- Insert ----------
+  { id: 'slashMenu', title: 'Insert menu', group: 'Insert', gesture: 'Type / on an empty line', desc: 'Headings, lists, tables, images, equations, citations, symbols, quotes, code…: type / and pick one, or keep typing to filter (“/tab”).', words: 'slash insert menu block command add', langs: ['tex', 'typ'],
+    when: (c) => (c.lineEmpty && !c.math && !c.table ? 0.62 : 0), run: (h) => h.act('slash') },
   { id: 'image', title: 'Insert an image', group: 'Insert', gesture: 'Drag or paste a picture into the text', desc: 'Saved under figures/ and added as a figure with its caption selected. The 🖼 button opens a picker with upload.', words: 'figure picture graphics includegraphics photo screenshot', langs: ['tex', 'typ'],
     when: (c) => Math.max(clicked(c, 'image'), c.figure ? 0.7 : 0, /\\includegraphics|\\begin\{fig/.test(c.before) ? 0.85 : 0), run: (h) => h.act('figure') },
   { id: 'table', title: 'Insert or edit a table', group: 'Insert', gesture: '▦ button', desc: 'A grid editor: Tab between cells, add rows and columns, choose lines and alignment. In a table it edits that table (also ▦ Edit table in visual mode).', words: 'tabular grid rows columns booktabs', langs: ['tex', 'typ'],
@@ -146,7 +150,7 @@ export const SHORTCUTS: Shortcut[] = [
     when: (c) => Math.max(clicked(c, 'inlineMath'), c.math === 'inline' ? 0.4 : 0), run: (h) => h.act('inlineMath') },
   { id: 'displayMath', title: 'Numbered equation', group: 'Insert', gesture: '∫∫ button', desc: 'An equation on its own line with a number you can \\ref.', words: 'equation display align formula', langs: ['tex', 'typ'],
     when: (c) => Math.max(clicked(c, 'displayMath'), c.math === 'display' ? 0.35 : 0), run: (h) => h.act('displayMath') },
-  { id: 'symbols', title: 'Symbol palette', group: 'Insert', gesture: 'Ω button', desc: 'Greek letters, arrows, operators and relations: click to insert the command.', words: 'greek alpha arrow special character', langs: ['tex', 'typ'],
+  { id: 'symbols', title: 'Symbol palette', group: 'Insert', gesture: 'Ω button', desc: 'Search by name or meaning (“alpha”, “less or equal”, “real numbers”, “fraction”); recent symbols come first. Outside maths it adds $…$, and any package the symbol needs.', words: 'greek alpha arrow special character fraction matrix', langs: ['tex', 'typ'],
     when: (c) => Math.max(clicked(c, 'symbols'), c.math ? 0.8 : 0), run: (h) => h.act('symbols') },
   { id: 'lineComment', title: 'Comment on this line', group: 'Insert', gesture: '💬 button', desc: 'Leave a note for co-authors on the current line (not printed).', words: 'note review annotate', langs: ['tex', 'typ', 'bib'],
     when: (c) => clicked(c, 'lineComment'), run: (h) => h.act('lineComment') },
@@ -154,6 +158,7 @@ export const SHORTCUTS: Shortcut[] = [
   // ---------- Editing ----------
   { id: 'undo', title: 'Undo', group: 'Editing', keys: ['Mod-z'], desc: 'Undo the last change.', run: ed(undo), when: (c) => clicked(c, 'undo') },
   { id: 'redo', title: 'Redo', group: 'Editing', keys: ['Mod-y', 'Mod-Shift-z'], mac: ['Mod-Shift-z'], desc: 'Redo what you undid.', run: ed(redo), when: (c) => clicked(c, 'redo') },
+  { id: 'pastePlain', title: 'Paste without formatting', group: 'Editing', keys: ['Mod-Shift-v'], desc: 'Pasting from Word, Google Docs or a web page keeps bold, italics, links, headings, lists and tables. This pastes the plain text instead (or undo once after a normal paste).', words: 'paste plain text unformatted clipboard word docs web', langs: ['tex', 'typ'] },
   { id: 'history', title: 'Version history', group: 'Review & view', keys: ['Mod-Shift-h'], desc: 'Every saved version with a diff; restore any of them. Quicker than undoing many times.', words: 'versions restore snapshot diff backup',
     when: (c) => Math.max(habit(c, 'undoMany'), clicked(c, 'history'), c.drawer === 'history' ? 0.3 : 0), run: (h) => h.act('history') },
   { id: 'moveLine', title: 'Move line up / down', group: 'Editing', keys: ['Alt-ArrowUp', 'Alt-ArrowDown'], desc: 'Move the current line or selected lines; great for reordering list items and table rows.', words: 'reorder swap drag line row item',

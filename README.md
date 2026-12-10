@@ -132,7 +132,32 @@ writes ordinary LaTeX (or Typst) for you:
 - **📚 Citations**: search your `.bib` by author, title or year, tick several to cite them
   together, or paste a BibTeX entry from Google Scholar, Zotero or doi.org to add it.
 - **🏷 Cross-references**: search figures, tables, equations and sections by caption or title;
-  `Fig.~\ref{…}` and friends are written for you.
+  `Fig.~\ref{…}` and friends are written for you. Headings, captioned figures and tables, and
+  equations that have no label yet are listed too: picking one adds a readable label
+  (`fig:growth-curves`) and the reference in one go.
+- **Ω Symbols**: search by name or meaning (“alpha”, “less or equal”, “real numbers”,
+  “fraction”); recent symbols come first. Outside maths it wraps the symbol in `$…$`, and adds
+  `amssymb`/`amsmath` when the symbol needs them.
+
+While you type:
+
+- **Selection bubble**: select text and a small bar appears over it: bold, italic, underline,
+  code, link, make it maths, comment.
+- **“/” menu**: type `/` on an empty line for headings, lists, tables, images, equations,
+  citations, symbols, footnotes, quotes, code blocks, page breaks and a table of contents.
+  Keep typing to filter (`/tab`, `/eq`).
+- **Auto-format** (LaTeX): at the start of a line `- ` starts a bulleted list, `1. ` a numbered
+  one, `# ` / `## ` / `### ` a heading, and `"quotes"` become ``` ``quotes'' ```. Backspace
+  straight afterwards puts back exactly what you typed.
+- **Maths preview**: with the cursor in a formula, its rendered form floats beside it (below
+  display maths, above inline maths) and updates as you type, in both code and visual mode.
+- **Paste from Word, Google Docs or a web page** keeps bold, italics, underline, sub- and
+  superscripts, links, headings, nested lists, quotes, code blocks, tables (with merged cells)
+  and maths copied from KaTeX pages or Wikipedia. Special characters (`%`, `&`, `_`, `$`…) are
+  escaped. One undo gives the plain text back; Ctrl+Shift+V always pastes plain text. LaTeX
+  source copied from a page is pasted as it is.
+
+Each of these can be switched off in **⚙ Settings → Editor**.
 
 Missing packages (`graphicx`, `hyperref`, `booktabs`) and a bibliography are added to the main
 file when a feature needs them, with a note saying so.
@@ -230,6 +255,8 @@ GitHub Light, Sepia and High Contrast. **◐** in the PDF toolbar gives a dark P
 | Ctrl+Shift+/ | Shortcuts panel |
 | Ctrl+Shift+E | Visual mode on/off |
 | F8 / Ctrl+Shift+M | Next error / list of problems |
+| Ctrl+Shift+V | Paste as plain text |
+| `/` on an empty line | Insert menu |
 | Shift+Alt+F | Format Typst code |
 
 Vim and Emacs keybindings are in Settings → Editor.
