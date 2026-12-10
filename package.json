@@ -43,7 +43,7 @@
     "codemirror": "^6.0.2",
     "codemirror-lang-typst": "^0.6.0",
     "fflate": "^0.8.3",
-    "katex": "^0.16.47",
+    "katex": "^0.19.1",
     "mathlive": "^0.111.4",
     "pdfjs-dist": "^6.5.438",
     "tex2typst": "^0.6.2",
