@@ -32,7 +32,7 @@
 ## Contents
 
 - [Using it](#using-it)
-  - [Start a project](#start-a-project) · [Browse templates](#browse-templates) · [Errors and SyncTeX](#errors-logs-and-synctex) · [Typst](#typst) · [Visual mode and track changes](#visual-mode-and-track-changes) · [Organise projects](#organise-projects) · [Themes](#themes)
+  - [Start a project](#start-a-project) · [Browse templates](#browse-templates) · [Errors and SyncTeX](#errors-logs-and-synctex) · [Typst](#typst) · [Visual mode and track changes](#visual-mode-and-track-changes) · [Shortcuts panel](#shortcuts-panel) · [Organise projects](#organise-projects) · [Themes](#themes)
   - [GitHub, folders, history, collaboration](#github-folders-history-and-collaboration) · [Keyboard shortcuts](#keyboard-shortcuts) · [Where your data lives](#where-your-data-lives)
 - [Adding your own templates](#adding-your-own-templates)
 - [Install and run it yourself](#install-and-run-it-yourself)
@@ -157,6 +157,25 @@ Two buttons in the editor toolbar:
   bridge are tracked too, under the author *Agent*: you can let Claude Code edit and then review
   each change. Changes are saved in `.overtheleaf/changes.json`, so they travel with the project.
 
+### Shortcuts panel
+
+**⌨ Shortcuts** (top bar, or Ctrl+Shift+/) opens a searchable list of every keyboard shortcut
+and toolbar action, about 70 of them, that follows what you're doing:
+
+- **Right now** names what the cursor is in (a list, a table, an equation, a citation, a
+  heading, a selection) and puts the shortcuts that fit at the top. The full list scrolls to the
+  best one as you move; **◎ Follow** turns the scrolling off.
+- **Tips from your habits**: click **B** with the mouse and it shows *Faster: Ctrl B*; press ↓
+  ten times and it suggests *Go to line* or *Ctrl+End*; backspace letter by letter and it
+  suggests *Ctrl+Backspace*.
+- **Search** by name or by keys (“ctrl b”, “table”, “cite”); ↑/↓ and Enter run the result.
+  Click any row to do it now.
+- **This file** shows only what works in the open file (LaTeX, Typst or BibTeX). **To learn**
+  shows the shortcuts you haven't used yet; a ✓ marks the ones you have, and the bar at the
+  bottom counts them. Nothing leaves your browser.
+- **⧉** opens the panel in its own window, e.g. on a second screen. It follows the editor tab
+  you're working in, and clicking a row there acts in that tab.
+
 ### Organise projects
 
 The **Projects** section of the dashboard has four tabs:
@@ -206,6 +225,9 @@ GitHub Light, Sepia and High Contrast. **◐** in the PDF toolbar gives a dark P
 | Ctrl+Alt+→ | Jump from the source to the PDF (SyncTeX) |
 | Double-click the PDF | Jump from the PDF to the source |
 | Ctrl+Shift+H / Ctrl+Shift+C | History / review comments |
+| Ctrl+Shift+/ | Shortcuts panel |
+| Ctrl+Shift+E | Visual mode on/off |
+| F8 / Ctrl+Shift+M | Next error / list of problems |
 | Shift+Alt+F | Format Typst code |
 
 Vim and Emacs keybindings are in Settings → Editor.

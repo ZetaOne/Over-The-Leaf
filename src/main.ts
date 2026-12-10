@@ -388,6 +388,8 @@ document.addEventListener('keydown', (e) => {
   else if (mod && e.altKey && e.key === 'ArrowRight') { e.preventDefault(); app.syncToPdf(); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); app.toggleDrawer('comments'); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'h') { e.preventDefault(); app.toggleDrawer('history'); }
+  else if (mod && e.shiftKey && (e.code === 'Slash' || e.key === '?')) { e.preventDefault(); app.coach.toggle(); }
+  else if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'e') { e.preventDefault(); app.setVisual(!settings.get().visualMode); }
 });
 window.addEventListener('beforeunload', () => { (app as unknown as { flushSaves: { flush(): void } }).flushSaves?.flush(); });
 

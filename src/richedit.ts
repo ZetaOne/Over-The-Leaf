@@ -505,3 +505,28 @@ export function typstTable(t: TableModel, borders: Borders): string {
   if (borders === 'header' || borders === 'booktabs') lines.push('table.hline(),');
   return `table(\n${lines.map((l) => '    ' + l).join('\n')}\n  )`;
 }
+
+/** Name of the innermost environment around `pos` whose name matches `names` (a regex source). */
+export function insideEnv(s: string, pos: number, names: string): string | null {
+  const re = new RegExp(`\\\\(begin|end)\\{(${names})\\}`, 'g');
+  const stack: string[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(s)) && m.index < pos) { if (m[1] === 'begin') stack.push(m[2]); else stack.pop(); }
+  return stack.length ? stack[stack.length - 1] : null;
+}
+
+/** Inline maths ($…$, \(…\)) or display maths (\[…\], equation, align…) around the cursor. */
+export function mathAt(s: string, pos: number, lang: Lang): 'inline' | 'display' | null {
+  if (lang === 'typ') {
+    const line = s.slice(s.lastIndexOf('\n', pos - 1) + 1, pos);
+    return (line.replace(/\\\$/g, '').split('$').length - 1) % 2 ? 'inline' : null;
+  }
+  if (insideEnv(s, pos, 'equation\\*?|align\\*?|gather\\*?|multline\\*?|eqnarray\\*?|displaymath|math')) return 'display';
+  let open = s.lastIndexOf('\\[', pos - 1);
+  while (open > 0 && s[open - 1] === '\\') open = s.lastIndexOf('\\[', open - 2); // "\\[2pt]" is a row end
+  const close = s.lastIndexOf('\\]', pos - 1);
+  if (open >= 0 && open > close && pos - open < 3000) return 'display';
+  const line = s.slice(s.lastIndexOf('\n', pos - 1) + 1, pos).replace(/\\./g, '');
+  if ((line.replace(/\$\$/g, '').split('$').length - 1) % 2) return 'inline';
+  return null;
+}

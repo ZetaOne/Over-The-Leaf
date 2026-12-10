@@ -15,7 +15,7 @@ import {
   autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, snippetCompletion,
   type CompletionContext, type CompletionResult, type Completion,
 } from '@codemirror/autocomplete';
-import { lintGutter, setDiagnostics, type Diagnostic as CMDiagnostic } from '@codemirror/lint';
+import { lintGutter, lintKeymap, setDiagnostics, type Diagnostic as CMDiagnostic } from '@codemirror/lint';
 import { tags as t } from '@lezer/highlight';
 import { vim } from '@replit/codemirror-vim';
 import { emacs } from '@replit/codemirror-emacs';
@@ -255,7 +255,7 @@ export class Editor {
         { key: 'Mod-Shift-8', run: () => this.list('itemize') },
         RE.listEnter(() => this.lang),
         ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap,
-        ...completionKeymap, indentWithTab,
+        ...completionKeymap, ...lintKeymap, indentWithTab,
         { key: 'Mod-/', run: toggleComment },
         { key: 'Shift-Alt-f', run: () => { if (!this.isTypst) return false; this.formatTypst(); return true; } },
       ]),
@@ -459,6 +459,7 @@ export class Editor {
   insertAt(pos: number, text: string) { this.view.dispatch({ changes: { from: pos, insert: text }, userEvent: 'input' }); }
   get cursor() { return this.view.state.selection.main.head; }
   undo() { undo(this.view); this.view.focus(); }
+  toggleLineComment() { toggleComment(this.view); this.view.focus(); }
   redo() { redo(this.view); this.view.focus(); }
   onNotice?: (msg: string) => void;
 

@@ -21,6 +21,11 @@ export default defineConfig({
     },
   },
   optimizeDeps: { exclude: ['texlyre-busytex'] },
-  build: { target: 'es2022', chunkSizeWarningLimit: 4000 },
+  build: {
+    target: 'es2022',
+    chunkSizeWarningLimit: 4000,
+    // The shortcuts panel can open in its own window (shortcuts.html).
+    rollupOptions: { input: { main: 'index.html', shortcuts: 'shortcuts.html' } },
+  },
   worker: { format: 'es' },
 });

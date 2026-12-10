@@ -13,6 +13,8 @@ import { CollabSession } from './collab';
 import { FolderSync, ensurePermission } from './localfolder';
 import * as T from './texttools';
 import * as RE from './richedit';
+import { Coach } from './coach';
+import type { Ctx, AppAction } from './shortcuts';
 import { CHANGES_PATH, parseTrackData, trackEdit, type Change, type TrackData } from './track';
 import { h, $, modal, promptDialog, confirmDialog, toast, menu, debounce, download } from './ui/dom';
 import { THEMES } from './themes';
@@ -215,6 +217,7 @@ export class App {
     this.refreshCommentMarkers();
     this.applyTrackToEditor();
     this.refreshFormatBar();
+    this.coach.refresh();
   }
 
   private showFile(path: string | null) {
@@ -275,6 +278,7 @@ export class App {
     if (!this.project) return;
     if (this.compiling) { this.recompileAfter = true; return; }
     this.compiling = true;
+    this.editsSinceCompile = 0;
     this.compileBtn.disabled = true;
     this.compileBtn.textContent = 'Compiling…';
     const showProgress = !this.isTypst && !engineReady();
@@ -323,6 +327,7 @@ export class App {
       this.compiling = false;
       this.compileBtn.disabled = false;
       this.compileBtn.textContent = 'Recompile';
+      this.coach.refresh();
       if (this.recompileAfter) { this.recompileAfter = false; this.compile(); }
     }
   }
@@ -584,6 +589,7 @@ export class App {
     settings.set({ visualMode: on });
     this.editor.setVisual(on);
     this.visualBtn?.classList.toggle('active', on);
+    this.coach.refresh();
     if (on && this.current && !/\.(tex|ltx)$/.test(this.current)) toast('Visual mode applies to LaTeX (.tex) files', 'info');
   }
 
@@ -602,7 +608,7 @@ export class App {
     this.drawerEl = h('div', { class: 'pane drawer hidden' });
     this.diagBadge = h('span', { class: 'badge hidden' });
     this.zoomLabel = h('span', { class: 'small muted', style: 'min-width:42px;text-align:center' }, '100%');
-    this.compileBtn = h('button', { class: 'btn primary', title: 'Compile (Ctrl+S / Ctrl+Enter)', onclick: () => this.compile() }, 'Recompile');
+    this.compileBtn = h('button', { class: 'btn primary', 'data-coach': 'compile', title: 'Compile (Ctrl+S / Ctrl+Enter)', onclick: () => this.compile() }, 'Recompile');
 
     const sidebar = h('div', { class: 'pane sidebar' },
       h('div', { class: 'pane-head' },
@@ -615,16 +621,17 @@ export class App {
       h('div', { class: 'outline' }, h('div', { class: 'pane-head' }, h('span', { class: 'title' }, 'Outline')), this.outlineEl),
     );
 
+    const COACH: Record<string, string> = { itemize: 'bullets', enumerate: 'numbers', typfmt: 'formatTypst' };
     const fmt = (label: string, title: string, fn: () => void, cls = '', key?: string) => {
-      const b = h('button', { class: `icon-btn fmt-btn ${cls}`, title, onmousedown: (e: Event) => e.preventDefault(), onclick: fn }, label);
+      const b = h('button', { class: `icon-btn fmt-btn ${cls}`, title, 'data-coach': key ? COACH[key] || key : undefined, onmousedown: (e: Event) => e.preventDefault(), onclick: fn }, label);
       if (key) this.fmtButtons[key] = b;
       return b;
     };
     const isTyp = () => !!this.current?.endsWith('.typ');
-    this.styleBtn = h('button', { class: 'icon-btn style-picker', title: 'Paragraph style (Ctrl+Alt+0 … 4)', onmousedown: (e: Event) => e.preventDefault(), onclick: (e: Event) => this.styleMenu(e.currentTarget as HTMLElement) }, 'Normal text', h('span', { class: 'caret' }, '▾'));
+    this.styleBtn = h('button', { class: 'icon-btn style-picker', title: 'Paragraph style (Ctrl+Alt+0 … 4)', 'data-coach': 'style', onmousedown: (e: Event) => e.preventDefault(), onclick: (e: Event) => this.styleMenu(e.currentTarget as HTMLElement) }, 'Normal text', h('span', { class: 'caret' }, '▾'));
     this.fmtBar = h('div', { class: 'fmt-bar' },
-      fmt('↶', 'Undo (Ctrl+Z)', () => this.editor.undo()),
-      fmt('↷', 'Redo (Ctrl+Shift+Z)', () => this.editor.redo()),
+      fmt('↶', 'Undo (Ctrl+Z)', () => this.editor.undo(), '', 'undo'),
+      fmt('↷', 'Redo (Ctrl+Shift+Z)', () => this.editor.redo(), '', 'redo'),
       h('span', { class: 'vsep' }),
       this.styleBtn,
       h('span', { class: 'vsep' }),
@@ -637,9 +644,9 @@ export class App {
       fmt('•≡', 'Bulleted list (Ctrl+Shift+8)', () => this.editor.list('itemize'), '', 'itemize'),
       fmt('1≡', 'Numbered list (Ctrl+Shift+7)', () => this.editor.list('enumerate'), '', 'enumerate'),
       h('span', { class: 'vsep' }),
-      fmt('∑', 'Inline maths', () => this.editor.wrap('$', '$')),
-      fmt('∫∫', 'Display maths', () => (isTyp() ? this.editor.wrap('$ ', ' $') : this.editor.wrap('\\begin{equation}\n  ', '\n\\end{equation}'))),
-      fmt('Ω', 'Symbol palette', () => this.symbolPalette()),
+      fmt('∑', 'Inline maths', () => this.editor.wrap('$', '$'), '', 'inlineMath'),
+      fmt('∫∫', 'Display maths', () => (isTyp() ? this.editor.wrap('$ ', ' $') : this.editor.wrap('\\begin{equation}\n  ', '\n\\end{equation}')), '', 'displayMath'),
+      fmt('Ω', 'Symbol palette', () => this.symbolPalette(), '', 'symbols'),
       h('span', { class: 'vsep' }),
       fmt('🖼', 'Insert image (or drag/paste an image into the text)', () => this.insertFigure(), 'labelled', 'image'),
       fmt('▦', 'Insert or edit a table', () => this.tableEditor(), 'labelled', 'table'),
@@ -649,13 +656,13 @@ export class App {
     );
     const editorPane = h('div', { class: 'pane editor-pane' },
       h('div', { class: 'pane-head' },
-        fmt('💬', 'Comment on this line', () => this.commentOnLine()),
-        fmt('🔍', 'Find & replace (Ctrl+F)', () => this.editor.search()),
+        fmt('💬', 'Comment on this line', () => this.commentOnLine(), '', 'lineComment'),
+        fmt('🔍', 'Find & replace (Ctrl+F)', () => this.editor.search(), '', 'find'),
         h('span', { class: 'vsep' }),
-        this.visualBtn = h('button', { class: `icon-btn ${settings.get().visualMode ? 'active' : ''}`, title: 'Visual mode: show headings, formatting, lists, maths and images as they will look (LaTeX)', onclick: () => this.setVisual(!settings.get().visualMode) }, '👁 Visual'),
-        this.trackBtn = h('button', { class: 'icon-btn', title: 'Track changes: keep edits as suggestions to accept or reject', onclick: () => this.setTracking(!this.trackData().tracking) }, '✎ Track'),
+        this.visualBtn = h('button', { class: `icon-btn ${settings.get().visualMode ? 'active' : ''}`, 'data-coach': 'visual', title: 'Visual mode: show headings, formatting, lists, maths and images as they will look (LaTeX) — Ctrl+Shift+E', onclick: () => this.setVisual(!settings.get().visualMode) }, '👁 Visual'),
+        this.trackBtn = h('button', { class: 'icon-btn', 'data-coach': 'track', title: 'Track changes: keep edits as suggestions to accept or reject', onclick: () => this.setTracking(!this.trackData().tracking) }, '✎ Track'),
         h('span', { class: 'grow' }),
-        h('button', { class: 'icon-btn', title: 'Go to PDF location (SyncTeX) — Ctrl+Alt+→', onclick: () => this.syncToPdf() }, '→ PDF'),
+        h('button', { class: 'icon-btn', 'data-coach': 'syncToPdf', title: 'Go to PDF location (SyncTeX) — Ctrl+Alt+→', onclick: () => this.syncToPdf() }, '→ PDF'),
       ),
       this.fmtBar,
       this.editorHost, this.binaryHost, this.edStatus,
@@ -683,7 +690,8 @@ export class App {
       this.pdfEmpty, this.pdfEl, this.logsEl,
     );
 
-    const ws = h('div', { class: 'workspace' }, sidebar, splitter(sidebar, 'left'), editorPane, splitter(editorPane, 'left'), pdfPane, this.drawerEl);
+    this.shortcutsHost = h('div', { class: 'pane shortcuts-dock hidden' });
+    const ws = h('div', { class: 'workspace' }, sidebar, splitter(sidebar, 'left'), editorPane, splitter(editorPane, 'left'), pdfPane, this.drawerEl, this.shortcutsHost);
     const top = this.buildTopbar();
     app.replaceChildren(top, ws);
     this.root = ws;
@@ -693,8 +701,8 @@ export class App {
       citeKeys: () => T.citeKeys(this.fileRecord()),
       files: () => [...this.files.keys()],
     });
-    this.editor.onChange = (path, content) => { this.setFile(path, content, 'editor'); this.updateEditorStatus(); };
-    this.editor.onCursor = () => { this.updateEditorStatus(); this.highlightOutline(); this.refreshFormatBar(); };
+    this.editor.onChange = (path, content) => { this.setFile(path, content, 'editor'); this.updateEditorStatus(); this.editsSinceCompile++; };
+    this.editor.onCursor = () => { this.updateEditorStatus(); this.highlightOutline(); this.refreshFormatBar(); this.coach.refresh(); };
     this.editor.onLink = () => this.linkDialog();
     this.editor.onFiles = (files) => this.insertImages(files);
     this.editor.onEditTable = (pos) => this.tableEditor(pos);
@@ -708,10 +716,91 @@ export class App {
     this.pdf.onZoomChange = (l) => (this.zoomLabel.textContent = l);
     this.renderPdfEmpty('idle');
     this.renderTopbarInfo();
+    this.coach.attach();
   }
 
   private visualBtn?: HTMLElement;
   private trackBtn?: HTMLElement;
+  private shortcutsHost?: HTMLElement;
+  private editsSinceCompile = 0;
+  /** Keyboard-shortcut coach: the ⌨ Shortcuts panel, docked or in its own window. */
+  readonly coach = new Coach({
+    ctx: () => this.coachCtx(),
+    act: (a) => this.coachAct(a),
+    view: () => (this.editor && this.current && typeof this.files.get(this.current) === 'string' ? this.editor.view : null),
+    dock: (el) => { if (!this.shortcutsHost) return; this.shortcutsHost.replaceChildren(...(el ? [el] : [])); this.shortcutsHost.classList.toggle('hidden', !el); },
+  });
+
+  /** What the user is doing, for the shortcuts panel. */
+  private coachCtx(): Partial<Ctx> {
+    const path = this.current;
+    const files = [...this.files.keys()];
+    const base: Partial<Ctx> = {
+      project: this.project?.name || null, file: this.project ? path : null,
+      lang: !path ? null : /\.(tex|ltx)$/.test(path) ? 'tex' : path.endsWith('.typ') ? 'typ' : path.endsWith('.bib') ? 'bib' : 'other',
+      visual: settings.get().visualMode && !!path && /\.(tex|ltx)$/.test(path),
+      tracking: !!this.project && this.trackData().tracking,
+      errors: this.lastCompile?.diagnostics.filter((d) => d.severity === 'error').length || 0,
+      dirty: this.editsSinceCompile, compiling: this.compiling, drawer: this.drawer,
+      hasBib: files.some((f) => f.endsWith('.bib')), hasImages: files.some((f) => /\.(png|jpe?g|pdf|svg)$/i.test(f)),
+    };
+    if (!this.project || !path || typeof this.files.get(path) !== 'string' || !this.editor) return base;
+    const st = this.editor.view.state, r = st.selection.main, L = this.editor.lang;
+    const doc = st.doc.toString(), line = st.doc.lineAt(r.head);
+    const before = doc.slice(line.from, r.head).slice(-40);
+    const selText = st.sliceDoc(r.from, r.to);
+    return {
+      ...base,
+      sel: r.to - r.from, cursors: st.selection.ranges.length,
+      words: r.to > r.from && r.to - r.from < 80 && !selText.includes('\n'),
+      list: L ? RE.listKindAt(st, L) : null,
+      table: L === 'tex' ? !!RE.tableAt(doc, r.head) : false,
+      math: L ? RE.mathAt(doc, r.head, L) : null,
+      figure: L === 'tex' ? !!RE.insideEnv(doc, r.head, 'figure\\*?|wrapfigure|subfigure') : false,
+      cite: /\\(no)?cite[a-zA-Z]*\*?(\[[^\]]*\]){0,2}\{[^}]*$/.test(before),
+      ref: /\\(eq|auto|c|C|page|name|v)?ref\{[^}]*$/.test(before),
+      heading: L ? RE.blockStyleAt(st, L) !== 'p' : false,
+      lineEmpty: !line.text.trim(), before,
+      changes: this.editor.trackChanges().length,
+      search: !!this.editorHost.querySelector('.cm-search'),
+      completion: !!document.querySelector('.cm-tooltip-autocomplete'),
+    };
+  }
+
+  private coachAct(a: AppAction) {
+    if (!this.project) return toast('Open a project first', 'info');
+    const ed = this.editor;
+    switch (a) {
+      case 'compile': this.compile(); break;
+      case 'syncToPdf': this.syncToPdf(); break;
+      case 'comments': case 'history': this.toggleDrawer(a); break;
+      case 'visual': this.setVisual(!settings.get().visualMode); break;
+      case 'track': this.setTracking(!this.trackData().tracking); break;
+      case 'link': this.linkDialog(); break;
+      case 'figure': this.insertFigure(); break;
+      case 'table': this.tableEditor(); break;
+      case 'cite': this.citePicker(); break;
+      case 'ref': this.refPicker(); break;
+      case 'symbols': this.symbolPalette(); break;
+      case 'inlineMath': ed.wrap('$', '$'); break;
+      case 'displayMath': if (this.current?.endsWith('.typ')) ed.wrap('$ ', ' $'); else ed.wrap('\\begin{equation}\n  ', '\n\\end{equation}'); break;
+      case 'lineComment': this.commentOnLine(); break;
+      case 'logs': this.toggleLogs(true); break;
+      case 'downloadPdf': this.downloadPdf(); break;
+      case 'zoomIn': this.pdf.zoomBy(1.15); break;
+      case 'zoomOut': this.pdf.zoomBy(1 / 1.15); break;
+      case 'wordCount': this.wordCountDialog(); break;
+      case 'newFile': this.newFileDialog(); break;
+      case 'upload': this.uploadDialog(); break;
+      case 'settings': (window as unknown as { otlDialogs: Dialogs }).otlDialogs.settings(); break;
+      case 'formatTypst': if (this.current?.endsWith('.typ')) ed.formatTypst(); else toast('Formatting is available for Typst (.typ) files', 'info'); break;
+      case 'bold': case 'italic': case 'underline': case 'mono': ed.toggleFormat(a); break;
+      case 'bullets': ed.list('itemize'); break;
+      case 'numbers': ed.list('enumerate'); break;
+      case 'toggleComment': ed.toggleLineComment(); break;
+      default: if (a.startsWith('style:')) ed.setStyle(a.slice(6) as RE.BlockStyle);
+    }
+  }
   private fmtBar?: HTMLElement;
   private styleBtn?: HTMLElement;
   private fmtButtons: Record<string, HTMLElement> = {};
@@ -757,8 +846,9 @@ export class App {
       h('button', { class: 'icon-btn', title: 'GitHub sync', onclick: () => (window as unknown as { otlDialogs: Dialogs }).otlDialogs.github() }, githubMark(), ' GitHub'),
       h('button', { class: 'icon-btn', title: 'Sync with a folder on this computer', onclick: () => (window as unknown as { otlDialogs: Dialogs }).otlDialogs.folder() }, '📁 Folder'),
       h('button', { class: 'icon-btn', title: 'Sync with Google Drive (any browser)', onclick: () => (window as unknown as { otlDialogs: Dialogs }).otlDialogs.drive() }, '☁ Drive'),
-      h('button', { class: 'icon-btn', title: 'Version history', onclick: () => this.toggleDrawer('history') }, '🕘 History'),
-      h('button', { class: 'icon-btn', title: 'Review comments', onclick: () => this.toggleDrawer('comments') }, '💬 Review'),
+      h('button', { class: 'icon-btn', 'data-coach': 'history', title: 'Version history (Ctrl+Shift+H)', onclick: () => this.toggleDrawer('history') }, '🕘 History'),
+      h('button', { class: 'icon-btn', 'data-coach': 'comments', title: 'Review comments and changes (Ctrl+Shift+C)', onclick: () => this.toggleDrawer('comments') }, '💬 Review'),
+      h('button', { class: 'icon-btn', title: 'Keyboard shortcuts — suggestions as you work (Ctrl+Shift+/)', onclick: () => this.coach.toggle() }, '⌨ Shortcuts'),
       h('button', { class: 'icon-btn', title: 'Chat with collaborators', onclick: () => this.toggleDrawer('chat') }, '🗨 Chat'),
       h('button', { class: 'icon-btn', title: 'Theme', onclick: (e: Event) => menu(e.currentTarget as HTMLElement, THEMES.map((t) => ({ label: t.name, checked: settings.get().theme === t.id, onClick: () => settings.set({ theme: t.id }) }))) }, '🎨'),
       h('button', { class: 'icon-btn', title: 'Download / export', onclick: (e: Event) => this.exportMenu(e.currentTarget as HTMLElement) }, '⤓'),
@@ -1004,6 +1094,7 @@ export class App {
     this.drawer = this.drawer === kind ? null : kind;
     this.drawerEl.classList.toggle('hidden', !this.drawer);
     this.hooks.drawer?.(this.drawer);
+    this.coach.refresh();
   }
   get drawerElement() { return this.drawerEl; }
 
