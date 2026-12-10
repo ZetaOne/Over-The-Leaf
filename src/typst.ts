@@ -61,3 +61,11 @@ export async function typstSyncPoints(files: Record<string, FileContent>, mainFi
   if (res.error) { console.debug('[typst-sync] falling back to text matching:', res.error); return []; }
   try { return parsePoints(typeof res.points === 'string' ? JSON.parse(res.points) : res.points); } catch { return []; }
 }
+
+/** Compile a small standalone Typst document (used for the maths preview); the PDF, or null on errors. */
+export async function compileTypstSnippet(source: string): Promise<Uint8Array | null> {
+  const id = ++seq;
+  const job: TypstJob = { id, files: {}, mainFile: '.otl-math-preview.typ', preview: source, fontBase: new URL(`${import.meta.env.BASE_URL}typst-fonts/`, location.href).href };
+  const res = await new Promise<TypstResult>((resolve) => { pending.set(id, resolve); getWorker().postMessage(job); });
+  return !res.error && res.pdf?.byteLength && !res.diagnostics.some((d) => /error/i.test(d.severity)) ? res.pdf : null;
+}

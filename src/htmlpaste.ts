@@ -219,6 +219,18 @@ class Writer {
     return t.replace(/[\\*_#@$`<>[\]~]/g, '\\$&').replace(/\/(?=[/*])/g, '\\/');
   }
 
+  /** Escaped text with bare web addresses as \url{…}. */
+  escLinks(t: string): string {
+    let out = '', last = 0;
+    for (const m of t.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>{}\\"]+[^\s<>{}\\"'.,;:!?)\]]/g)) {
+      out += this.esc(t.slice(last, m.index));
+      out += `\\url{${(m[0].startsWith('www.') ? 'https://' + m[0] : m[0]).replace(/[%#]/g, '\\$&')}}`;
+      last = m.index! + m[0].length;
+      this.packages.add('hyperref');
+    }
+    return out + this.esc(t.slice(last));
+  }
+
   /** Inline runs → markup. Neighbouring runs with the same formatting are merged first. */
   inline(runs: Run[]): string {
     const groups: { f: Flags; text: string; math?: string; br?: boolean }[] = [];
@@ -243,7 +255,7 @@ class Writer {
 
   private wrap(core: string, f: Flags, prev: string): string {
     if (this.lang === 'tex') {
-      let s = this.esc(core);
+      let s = f.code || f.href ? this.esc(core) : this.escLinks(core);
       if (f.code) s = `\\texttt{${s}}`;
       if (f.sup) s = `\\textsuperscript{${s}}`;
       if (f.sub) s = `\\textsubscript{${s}}`;

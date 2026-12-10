@@ -530,3 +530,276 @@ export function mathAt(s: string, pos: number, lang: Lang): 'inline' | 'display'
   if ((line.replace(/\$\$/g, '').split('$').length - 1) % 2) return 'inline';
   return null;
 }
+
+// ---------- nesting list items (Tab / Shift-Tab) ----------
+
+const LIST_TAG = /\\(begin|end)\{(itemize|enumerate|description)\}/g;
+
+/** Line numbers [first, last] of the selection, if every non-blank line belongs to list items. */
+function itemLines(state: EditorState): [number, number] | null {
+  const r = state.selection.main;
+  if (state.selection.ranges.length > 1) return null;
+  const a = state.doc.lineAt(r.from).number, b = state.doc.lineAt(r.to).number;
+  if (!/^\s*\\item\b/.test(state.doc.line(a).text)) return null;
+  return [a, b];
+}
+
+/** Tab in a list item makes it (and any selected items after it) a sub-item of the item above. */
+export function nestItems(view: EditorView, lang: Lang): boolean {
+  const { state } = view;
+  if (lang === 'typ') {
+    const r = state.selection.main, a = state.doc.lineAt(r.from), b = state.doc.lineAt(r.to);
+    if (!/^\s*[-+]\s/.test(a.text) || a.number < 2) return false;
+    const prev = state.doc.line(a.number - 1).text;
+    if (!/^\s*[-+]\s/.test(prev) && !/^\s+\S/.test(prev)) return false;
+    const changes: ChangeSpec[] = [];
+    for (let n = a.number; n <= b.number; n++) { const l = state.doc.line(n); if (l.text.trim()) changes.push({ from: l.from, insert: '  ' }); }
+    view.dispatch({ changes, userEvent: 'input.indent' });
+    return true;
+  }
+  const lines = itemLines(state);
+  if (!lines) return false;
+  const s = state.doc.toString(), first = state.doc.line(lines[0]), last = state.doc.line(lines[1]);
+  const itemPos = first.from + /^\s*/.exec(first.text)![0].length;
+  const env = enclosingList(s, itemPos);
+  if (!env || state.doc.lineAt(env.end).number <= lines[1]) return false;
+  // There must be an item of the same list above this one.
+  let depth = 0, sibling = -1;
+  const re = /\\(begin|end)\{(?:itemize|enumerate|description)\}|\\item\b/g;
+  re.lastIndex = env.beginEnd;
+  for (let m = re.exec(s); m && m.index < first.from; m = re.exec(s)) {
+    if (m[1] === 'begin') depth++; else if (m[1] === 'end') depth--; else if (depth === 0) sibling = m.index;
+  }
+  if (sibling < 0) return false;
+  const itemIndent = /^\s*/.exec(first.text)![0];
+  const moved: string[] = [];
+  for (let n = lines[0]; n <= lines[1]; n++) { const t = state.doc.line(n).text; moved.push(t.trim() ? '  ' + t : t); }
+  const prevLine = state.doc.line(lines[0] - 1);
+  const pm = /^(\s*)\\end\{(itemize|enumerate|description)\}\s*$/.exec(prevLine.text);
+  if (pm && pm[1].length >= itemIndent.length && enclosingList(s, prevLine.from + pm[1].length + 1)?.begin === env.begin) {
+    // The item above already has sub-items: join them.
+    const insert = moved.join('\n') + '\n' + prevLine.text;
+    view.dispatch({ changes: { from: prevLine.from, to: last.to, insert }, selection: { anchor: prevLine.from + Math.min(insert.length, (state.selection.main.head - first.from) + 2) }, userEvent: 'input.indent' });
+    return true;
+  }
+  const kind = env.kind === 'description' ? 'itemize' : env.kind;
+  const head = `${itemIndent}\\begin{${kind}}\n`;
+  const insert = head + moved.join('\n') + `\n${itemIndent}\\end{${kind}}`;
+  const off = state.selection.main.head - first.from;
+  view.dispatch({ changes: { from: first.from, to: last.to, insert }, selection: { anchor: first.from + head.length + off + 2 }, userEvent: 'input.indent' });
+  return true;
+}
+
+/** Shift-Tab in a sub-item moves it up a level; the sub-items after it stay under it. */
+export function unnestItems(view: EditorView, lang: Lang): boolean {
+  const { state } = view;
+  if (lang === 'typ') {
+    const r = state.selection.main, a = state.doc.lineAt(r.from), b = state.doc.lineAt(r.to);
+    if (!/^\s+[-+]\s/.test(a.text)) return false;
+    const changes: ChangeSpec[] = [];
+    for (let n = a.number; n <= b.number; n++) { const l = state.doc.line(n); const w = Math.min(2, /^ */.exec(l.text)![0].length); if (w) changes.push({ from: l.from, to: l.from + w }); }
+    view.dispatch({ changes, userEvent: 'input.indent' });
+    return true;
+  }
+  const lines = itemLines(state);
+  if (!lines) return false;
+  const s = state.doc.toString(), first = state.doc.line(lines[0]);
+  const env = enclosingList(s, first.from + /^\s*/.exec(first.text)![0].length);
+  if (!env || !enclosingList(s, env.begin)) return false; // not a sub-item
+  const bl = state.doc.lineAt(env.begin), el = state.doc.lineAt(env.end);
+  if (bl.text.trim() !== s.slice(env.begin, env.beginEnd) || el.text.trim() !== s.slice(env.end, env.endEnd) || el.number <= lines[1]) return false;
+  const text = (n: number) => state.doc.line(n).text;
+  const out: string[] = [];
+  const before: string[] = [];
+  for (let n = bl.number + 1; n < lines[0]; n++) before.push(text(n));
+  if (before.some((t) => t.trim())) out.push(bl.text, ...before, el.text.replace(/^(\s*)\\end/, `$1\\end`));
+  const dedent = (t: string) => t.replace(/^ {1,2}/, '');
+  for (let n = lines[0]; n <= lines[1]; n++) out.push(dedent(text(n)));
+  const after: string[] = [];
+  for (let n = lines[1] + 1; n < el.number; n++) after.push(text(n));
+  if (after.some((t) => t.trim())) out.push(bl.text, ...after, el.text);
+  const insert = out.join('\n');
+  const startOfMoved = before.some((t) => t.trim()) ? [bl.text, ...before, el.text].join('\n').length + 1 : 0;
+  const off = Math.max(0, state.selection.main.head - first.from - (first.text.length - dedent(first.text).length));
+  view.dispatch({ changes: { from: bl.from, to: el.to, insert }, selection: { anchor: bl.from + startOfMoved + off }, userEvent: 'input.indent' });
+  return true;
+}
+
+// ---------- web addresses in pasted text ----------
+
+const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>{}\\"]+[^\s<>{}\\"'.,;:!?)\]]/g;
+
+/** Bare web addresses in plain LaTeX text become \url{…}; null when there are none. */
+export function linkifyTex(text: string): string | null {
+  if (!URL_RE.test(text)) return null;
+  URL_RE.lastIndex = 0;
+  return text.replace(URL_RE, (u) => `\\url{${(u.startsWith('www.') ? 'https://' + u : u).replace(/([%#])/g, '\\$1')}}`);
+}
+
+/** True when `pos` is inside a command's {argument} (where a \url would be wrong or already there). */
+export function inArgument(s: string, pos: number): boolean {
+  return /\\[a-zA-Z]+\*?(\[[^\]]*\])?\{[^{}\n]*$/.test(s.slice(Math.max(0, pos - 300), pos));
+}
+
+// ---------- Typst tables ----------
+
+export interface TypTableMeta { named: string[]; columnsRaw: string; alignRaw: string | null; strokeRaw: string | null; header: number; bold: boolean; hasHash: boolean }
+
+/** Split Typst call arguments at top-level commas (brackets, strings and content blocks respected). */
+export function typArgs(s: string): string[] {
+  const out: string[] = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '\\') { i++; continue; }
+    if (c === '"' && s[i - 1] !== '\\') { const e = s.indexOf('"', i + 1); if (e < 0) break; i = e; continue; }
+    if (c === '/' && s[i + 1] === '/') { const nl = s.indexOf('\n', i); i = nl < 0 ? s.length : nl; continue; }
+    if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) depth--;
+    else if (c === ',' && depth === 0) { out.push(s.slice(start, i)); start = i + 1; }
+  }
+  out.push(s.slice(start));
+  return out.map((a) => a.trim()).filter(Boolean);
+}
+
+/** Index of the bracket closing the one at `open` (any of ( [ {), or -1. */
+function closeTyp(s: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < s.length && i < open + 40000; i++) {
+    const c = s[i];
+    if (c === '\\') { i++; continue; }
+    if (c === '"') { const e = s.indexOf('"', i + 1); if (e < 0) return -1; i = e; continue; }
+    if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c) && --depth === 0) return i;
+  }
+  return -1;
+}
+
+/** The Typst table(...) around `pos`, as a grid; null if there is none or it is too unusual to edit safely. */
+export function typTableAt(s: string, pos: number): (TableModel & { typ: TypTableMeta }) | null {
+  let best: { at: number; open: number; close: number } | null = null;
+  for (const m of s.matchAll(/(?<![.\w])table\(/g)) {
+    if (m.index! > pos) break;
+    const open = m.index! + m[0].length - 1, close = closeTyp(s, open);
+    if (close >= pos - 1) best = { at: m.index!, open, close };
+  }
+  if (!best) {
+    // Cursor in the figure around a table
+    const fig = [...s.slice(0, pos).matchAll(/#figure\(/g)].pop();
+    if (fig) { const c = closeTyp(s, fig.index! + 7); if (c >= pos) { const t = /(?<![.\w])table\(/.exec(s.slice(fig.index!, c)); if (t) return typTableAt(s, fig.index! + t.index + 6); } }
+    return null;
+  }
+  const args = typArgs(s.slice(best.open + 1, best.close));
+  const named: string[] = [];
+  let columnsRaw = '', alignRaw: string | null = null, strokeRaw: string | null = null;
+  const cells: { text: string; span: number; head: boolean; before?: string }[] = [];
+  let pendingRule = '';
+  const cellText = (a: string): string | null => {
+    if (a.startsWith('[') && closeTyp(a, 0) === a.length - 1) return a.slice(1, -1).trim();
+    if (/^(\$|"|[a-z][\w.-]*\()/.test(a)) return a.startsWith('$') ? a : `#${a}`;
+    return null;
+  };
+  const take = (a: string, head: boolean): boolean => {
+    if (/^table\.hline\(/.test(a)) { pendingRule = (pendingRule + ' ' + a).trim(); return true; }
+    if (/^table\.vline\(/.test(a)) return false;
+    const cm = /^table\.cell\(([^)]*)\)\s*(\[[\s\S]*\])$/.exec(a);
+    if (cm) {
+      if (/rowspan|[xy]\s*:/.test(cm[1])) return false;
+      const span = +(/colspan\s*:\s*(\d+)/.exec(cm[1])?.[1] || 1);
+      if (cm[1].replace(/colspan\s*:\s*\d+/, '').trim().replace(/^,|,$/g, '').trim()) return false;
+      cells.push({ text: cm[2].slice(1, -1).trim(), span, head, before: pendingRule }); pendingRule = '';
+      return true;
+    }
+    const t = cellText(a);
+    if (t === null) return false;
+    cells.push({ text: t, span: 1, head, before: pendingRule }); pendingRule = '';
+    return true;
+  };
+  let header = 0;
+  for (const a of args) {
+    const nm = /^([a-z][\w-]*)\s*:\s*([\s\S]*)$/.exec(a);
+    if (nm) {
+      if (nm[1] === 'columns') columnsRaw = nm[2];
+      else if (nm[1] === 'align') alignRaw = nm[2];
+      else if (nm[1] === 'stroke') strokeRaw = nm[2];
+      else named.push(a);
+      continue;
+    }
+    const hm = /^table\.header\(([\s\S]*)\)$/.exec(a);
+    if (hm) {
+      const inner = typArgs(hm[1]).filter((x) => !/^repeat\s*:/.test(x));
+      const n0 = cells.length;
+      for (const x of inner) if (!take(x, true)) return null;
+      header = cells.length - n0;
+      continue;
+    }
+    if (!take(a, false)) return null;
+  }
+  // Column count: a number, or a tuple of sizes.
+  let ncols = 0;
+  if (/^\d+$/.test(columnsRaw)) ncols = +columnsRaw;
+  else if (/^\(.*\)$/s.test(columnsRaw)) ncols = typArgs(columnsRaw.slice(1, -1)).length;
+  if (!ncols || !cells.length) return null;
+  const rows: TableRow[] = [];
+  let cur: TableRow | null = null, used = 0;
+  for (const c of cells) {
+    if (!cur || used >= ncols) { cur = { cells: [], spans: [], before: c.before || '', end: '' }; rows.push(cur); used = 0; }
+    cur.cells.push(c.text); cur.spans.push(c.span); used += c.span;
+  }
+  const headerRows = header ? Math.max(1, Math.round(header / ncols)) : 0;
+  const bold = headerRows > 0 ? rows[0].cells.every((c) => /^\*[^*]+\*$/.test(c) || !c) : rows[0].cells.length > 0 && rows[0].cells.every((c) => /^\*[^*]+\*$/.test(c));
+  if (bold) rows[0].cells = rows[0].cells.map((c) => c.replace(/^\*([^*]+)\*$/, '$1'));
+  const AL: Record<string, string> = { left: 'l', center: 'c', right: 'r' };
+  let cols = Array(ncols).fill('l');
+  if (alignRaw && /^\(.*\)$/s.test(alignRaw)) {
+    const al = typArgs(alignRaw.slice(1, -1));
+    if (al.length === ncols && al.every((x) => x in AL)) { cols = al.map((x) => AL[x]); alignRaw = null; }
+  } else if (alignRaw && alignRaw in AL) { cols = Array(ncols).fill(AL[alignRaw]); alignRaw = null; }
+  const lineStart = s.lastIndexOf('\n', best.at - 1) + 1;
+  const hasHash = s[best.at - 1] === '#';
+  const from = hasHash ? best.at - 1 : best.at;
+  return {
+    env: 'typst', envArg: '', spec: columnsRaw, cols, bars: false, rows, after: pendingRule,
+    from, to: best.close + 1, indent: /^\s*/.exec(s.slice(lineStart, from))![0], merged: rows.some((r) => r.spans.some((x) => x > 1)), simpleSpec: /^\d+$/.test(columnsRaw),
+    typ: { named, columnsRaw, alignRaw, strokeRaw, header: headerRows, bold, hasHash },
+  };
+}
+
+export function detectTypBorders(t: TableModel & { typ: TypTableMeta }): Borders {
+  const s = t.typ.strokeRaw;
+  if (s === 'none' && !t.rows.some((r) => r.before) && !t.after) return 'none';
+  if (s === '0.5pt' && !t.rows.some((r) => r.before)) return 'all';
+  if (s && /^\(x, y\) => if y <= 1/.test(s)) return 'header';
+  return 'keep';
+}
+
+/** Write a Typst table (edited in the grid) back; settings the grid doesn't show are kept as written. */
+export function typstTableOut(t: TableModel, borders: Borders, meta?: TypTableMeta): string {
+  const n = t.cols.length;
+  const bold = meta ? meta.bold : borders !== 'none';
+  const header = meta ? meta.header : borders !== 'none' ? 1 : 0;
+  const al = t.cols.map((c) => (c[0] === 'c' ? 'center' : c[0] === 'r' ? 'right' : 'left'));
+  const columns = meta && meta.columnsRaw && !/^\d+$/.test(meta.columnsRaw) && typArgs(meta.columnsRaw.slice(1, -1)).length === n ? meta.columnsRaw : String(n);
+  const lines = [`columns: ${columns},`];
+  if (meta?.alignRaw) lines.push(`align: ${meta.alignRaw},`);
+  else if (!meta || al.some((a) => a !== 'left')) lines.push(`align: (${al.join(', ')},),`);
+  const stroke = borders === 'keep' ? meta?.strokeRaw : borders === 'none' ? 'none' : borders === 'all' ? '0.5pt' : '(x, y) => if y <= 1 { (top: 0.5pt) }';
+  if (stroke) lines.push(`stroke: ${stroke},`);
+  for (const x of meta?.named || []) lines.push(x.replace(/,?\s*$/, ','));
+  const cell = (r: TableRow, i: number, ri: number) => {
+    let c = r.cells[i] ?? '';
+    if (ri === 0 && bold && c.trim()) c = `*${c}*`;
+    return r.spans[i] > 1 ? `table.cell(colspan: ${r.spans[i]})[${c}]` : `[${c}]`;
+  };
+  t.rows.forEach((r, ri) => {
+    const used = r.spans.reduce((a, b) => a + b, 0);
+    const row = { ...r, cells: used < n ? [...r.cells, ...Array(n - used).fill('')] : r.cells, spans: used < n ? [...r.spans, ...Array(n - used).fill(1)] : r.spans };
+    if (borders === 'keep' && r.before) lines.push(r.before.split(/\s+(?=table\.hline)/).join(', ') + ',');
+    const body = row.cells.map((_, i) => cell(row, i, ri)).join(', ');
+    lines.push(ri < header ? `table.header(${body}),` : body + ',');
+  });
+  if (borders === 'keep' && t.after) lines.push(t.after + ',');
+  else if (borders === 'header' || borders === 'booktabs') lines.push('table.hline(),');
+  const ind = t.indent;
+  return `${meta?.hasHash ? '#' : ''}table(\n${lines.map((l) => ind + '  ' + l).join('\n')}\n${ind})`;
+}

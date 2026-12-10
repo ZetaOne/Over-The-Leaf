@@ -120,15 +120,18 @@ writes ordinary LaTeX (or Typst) for you:
 - **B / I / U / T** turn bold, italic, underline and monospace on and off; the buttons light up
   when the cursor is inside formatted text. **🔗** adds or edits a link.
 - **Bulleted and numbered lists** are made from the selected lines. Enter starts the next item;
-  Enter on an empty item ends the list (or steps out of a nested one). Click the button again to
-  switch between bullets and numbers, or to remove the list.
+  Enter on an empty item ends the list (or steps out of a nested one). Tab makes an item a
+  sub-item of the one above and Shift+Tab moves it back out (in Typst too). Click the button
+  again to switch between bullets and numbers, or to remove the list.
 - **Images**: drag a picture into the text or paste it (Ctrl+V). It's saved in `figures/` and a
   figure with its caption selected is inserted; GIF, WebP and SVG are converted to PNG for
   LaTeX. **🖼** opens a picker with thumbnails, upload, caption and size.
 - **Tables**: **▦** opens a grid editor: type in cells, Tab to the next one (Tab in the last cell
   adds a row), add or delete rows and columns, choose alignment and lines (including
   publication-style *booktabs*). With the cursor in an existing table, or with **▦ Edit table**
-  in visual mode, it edits that table and keeps merged cells as written.
+  in visual mode, it edits that table and keeps merged cells as written. Typst tables work the
+  same way: the grid keeps the column sizes, header, `colspan` cells and settings it doesn't
+  show (such as `inset`) as written.
 - **📚 Citations**: search your `.bib` by author, title or year, tick several to cite them
   together, or paste a BibTeX entry from Google Scholar, Zotero or doi.org to add it.
 - **🏷 Cross-references**: search figures, tables, equations and sections by caption or title;
@@ -147,15 +150,20 @@ While you type:
   citations, symbols, footnotes, quotes, code blocks, page breaks and a table of contents.
   Keep typing to filter (`/tab`, `/eq`).
 - **Auto-format** (LaTeX): at the start of a line `- ` starts a bulleted list, `1. ` a numbered
-  one, `# ` / `## ` / `### ` a heading, and `"quotes"` become ``` ``quotes'' ```. Backspace
-  straight afterwards puts back exactly what you typed.
+  one, `# ` / `## ` / `### ` a heading, and `"quotes"` become ``` ``quotes'' ```. `## ` on the
+  last, empty item of a list ends the list and starts the heading. Backspace straight afterwards
+  puts back exactly what you typed.
 - **Maths preview**: with the cursor in a formula, its rendered form floats beside it (below
   display maths, above inline maths) and updates as you type, in both code and visual mode.
+  Typst maths is drawn by the Typst compiler itself, so it looks exactly as in the PDF and can
+  use the file's own `#let` definitions; while a formula is unfinished the last good picture
+  stays, faded.
 - **Paste from Word, Google Docs or a web page** keeps bold, italics, underline, sub- and
   superscripts, links, headings, nested lists, quotes, code blocks, tables (with merged cells)
   and maths copied from KaTeX pages or Wikipedia. Special characters (`%`, `&`, `_`, `$`…) are
-  escaped. One undo gives the plain text back; Ctrl+Shift+V always pastes plain text. LaTeX
-  source copied from a page is pasted as it is.
+  escaped, and bare web addresses become `\url{…}` (also when pasting plain text into LaTeX
+  prose). One undo gives the plain text back; Ctrl+Shift+V always pastes plain text. LaTeX
+  source copied from a page, or anything pasted inside a command's `{…}`, is pasted as it is.
 
 Each of these can be switched off in **⚙ Settings → Editor**.
 
@@ -247,6 +255,7 @@ GitHub Light, Sepia and High Contrast. **◐** in the PDF toolbar gives a dark P
 | Ctrl+Alt+0 … 4 | Normal text, Heading 1 … 4 |
 | Ctrl+Shift+8 / Ctrl+Shift+7 | Bulleted / numbered list |
 | Enter in a list | Next item; on an empty item, end the list |
+| Tab / Shift+Tab in a list | Make a sub-item / move it back out |
 | Ctrl+/ | Comment or uncomment lines |
 | Ctrl+F | Find and replace |
 | Ctrl+Alt+→ | Jump from the source to the PDF (SyncTeX) |

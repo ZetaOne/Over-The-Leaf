@@ -106,6 +106,87 @@ function previewFor(st: EditorState): Tooltip | null {
   };
 }
 
+// ---------- Typst maths ----------
+const typSpans = new WeakMap<object, { from: number; to: number }[]>();
+
+/** Every $…$ in a Typst document (escaped dollars, comments and raw text skipped). */
+function typMathSpans(state: EditorState) {
+  const hit = typSpans.get(state.doc);
+  if (hit) return hit;
+  const s = state.doc.toString(), out: { from: number; to: number }[] = [];
+  let open = -1;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '\\') { i++; continue; }
+    if (open < 0 && c === '/' && s[i + 1] === '/') { const nl = s.indexOf('\n', i); i = nl < 0 ? s.length : nl; continue; }
+    if (open < 0 && c === '/' && s[i + 1] === '*') { const e = s.indexOf('*/', i + 2); i = e < 0 ? s.length : e + 1; continue; }
+    if (open < 0 && c === '`') { const fence = s.startsWith('```', i) ? '```' : '`'; const e = s.indexOf(fence, i + fence.length); i = e < 0 ? s.length : e + fence.length - 1; continue; }
+    if (open >= 0 && c === '"') { const e = s.indexOf('"', i + 1); if (e > 0 && !s.slice(i, e).includes('\n')) { i = e; continue; } }
+    if (c === '$') { if (open < 0) open = i; else { out.push({ from: open, to: i + 1 }); open = -1; } }
+  }
+  typSpans.set(state.doc, out);
+  return out;
+}
+
+/** The Typst formula around `pos`: body, and whether it is display maths ($ x $ with spaces). */
+export function typMathAt(state: EditorState, pos: number): MathSpan | null {
+  for (const sp of typMathSpans(state)) {
+    if (sp.from > pos) break;
+    if (pos <= sp.from || pos > sp.to) continue;
+    const body = state.doc.sliceString(sp.from + 1, sp.to - 1);
+    if (!body.trim()) return null;
+    return { from: sp.from, to: sp.to, tex: body, display: /^\s/.test(body) && /\s$/.test(body) };
+  }
+  return null;
+}
+
+/** Live preview of Typst maths, drawn by the Typst compiler. */
+export function typstMathPreview(): Extension {
+  let last: string | null = null; // the previous image stays up (faded) while the next one compiles
+  const field = StateField.define<Tooltip | null>({
+    create: (st) => typPreviewFor(st),
+    update: (v, tr) => (tr.docChanged || tr.selection ? typPreviewFor(tr.state) : v),
+    provide: (f) => showTooltip.from(f),
+  });
+  function typPreviewFor(st: EditorState): Tooltip | null {
+    const sel = st.selection.main;
+    if (st.selection.ranges.length > 1) return null;
+    const m = typMathAt(st, sel.head);
+    if (!m || (!sel.empty && (sel.from < m.from || sel.to > m.to))) return null;
+    return {
+      pos: m.display ? st.doc.lineAt(m.to).from : m.from, above: !m.display, strictSide: false, arrow: false,
+      create: (view) => {
+        const dom = document.createElement('div');
+        dom.className = 'cm-math-preview cm-typ-preview';
+        const img = document.createElement('img');
+        img.alt = m.tex;
+        const scale = Math.max(1, window.devicePixelRatio || 1);
+        img.onload = () => { img.style.width = `${img.naturalWidth / scale}px`; };
+        const status = document.createElement('div');
+        status.className = 'cm-math-preview-hint';
+        if (last) { img.src = last; img.style.opacity = '0.45'; } else status.textContent = 'Rendering…';
+        dom.append(img, status);
+        const color = cssHex(getComputedStyle(view.contentDOM).color);
+        import('./typmath').then(({ typstMathImage, typPreamble }) => typstMathImage(m.tex, m.display, color, typPreamble(st.doc.toString()))).then((url) => {
+          if (url) { last = url; img.src = url; img.style.opacity = ''; status.textContent = ''; }
+          else { img.style.opacity = '0.3'; status.textContent = 'Not valid Typst maths yet'; }
+        }).catch(() => { status.textContent = 'Preview unavailable'; });
+        return { dom };
+      },
+    };
+  }
+  return [field, EditorView.baseTheme({
+    '.cm-tooltip.cm-math-preview': { padding: '6px 12px', maxWidth: 'min(640px, 90vw)', overflowX: 'auto', borderRadius: '6px', boxShadow: '0 4px 14px rgba(0,0,0,.16)' },
+    '.cm-typ-preview img': { display: 'block', margin: '0 auto', maxWidth: 'none', transition: 'opacity .1s' },
+    '.cm-math-preview-hint': { font: '10px var(--font-ui, system-ui, sans-serif)', opacity: '0.55', marginTop: '2px', textAlign: 'right' },
+  })];
+}
+
+function cssHex(c: string): string {
+  const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c);
+  return m ? '#' + [m[1], m[2], m[3]].map((x) => (+x).toString(16).padStart(2, '0')).join('') : '#000000';
+}
+
 // ---------- selection bubble ----------
 export type BubbleAct = 'bold' | 'italic' | 'underline' | 'mono' | 'link' | 'math' | 'comment';
 export interface BubbleHooks {
@@ -241,7 +322,7 @@ export function slashSource(lang: () => RE.Lang | null, onPick: (id: string) => 
 }
 
 // ---------- typed auto-format ----------
-interface Undo { from: number; to: number; literal: string; at: number }
+interface Undo { from: number; to: number; literal: string; at: number; back?: number }
 const setUndo = StateEffect.define<Undo | null>();
 const undoField = StateField.define<Undo | null>({
   create: () => null,
@@ -266,10 +347,10 @@ export function autoFormat(lang: () => RE.Lang | null): Extension {
       const ctx = st.doc.sliceString(Math.max(0, from - 4000), from);
       if (RE.mathAt(ctx, ctx.length, 'tex') || RE.insideEnv(ctx, ctx.length, 'verbatim|lstlisting|minted|comment|tikzpicture')) return false;
       const doc = st.doc.toString();
-      const apply = (rf: number, rt: number, insert: string, cursor: number, literal: string) => {
+      const apply = (rf: number, rt: number, insert: string, cursor: number, literal: string, back?: number) => {
         view.dispatch({
           changes: { from: rf, to: rt, insert }, selection: { anchor: rf + cursor }, userEvent: 'input.type', scrollIntoView: true,
-          effects: setUndo.of({ from: rf, to: rf + insert.length, literal, at: rf + cursor }),
+          effects: setUndo.of({ from: rf, to: rf + insert.length, literal, at: rf + cursor, back: back === undefined ? undefined : rf + back }),
         });
         return true;
       };
@@ -280,6 +361,21 @@ export function autoFormat(lang: () => RE.Lang | null): Extension {
         return apply(from, from, open ? '``' : "''", 2, '"');
       }
       if (st.doc.sliceString(from, line.to).trim()) return false;
+      // "#" on the last, empty item leaves the list and starts a heading below it.
+      const hi = /^\s*\\item\s+(#{1,3})$/.exec(before);
+      if (hi) {
+        const env = RE.enclosingList(doc, from);
+        if (!env || RE.enclosingList(doc, env.begin)) return false;
+        const endLine = st.doc.lineAt(env.end);
+        if (endLine.number !== line.number + 1 || st.doc.sliceString(endLine.from, env.end).trim()) return false;
+        const bl = st.doc.lineAt(env.begin), ind = /^\s*/.exec(bl.text)![0];
+        const head = `${ind}\\${['section', 'subsection', 'subsubsection'][hi[1].length - 1]}{}`;
+        const only = !doc.slice(env.beginEnd, line.from).trim();
+        const rf = only ? bl.from : line.from;
+        const ins = only ? head : `${endLine.text}\n${head}`;
+        const literal = st.doc.sliceString(rf, from) + ' ' + st.doc.sliceString(from, endLine.to);
+        return apply(rf, endLine.to, ins, ins.length - 1, literal, from - rf + 1);
+      }
       // Markdown habit right after an \item (Enter in a list already made one): drop the marker.
       const it = /^(\s*\\item\s+)([-*]|1[.)])$/.exec(before);
       if (it) return apply(line.from, from, it[1], it[1].length, before + ' ');
@@ -307,7 +403,7 @@ export function autoFormat(lang: () => RE.Lang | null): Extension {
           const u = view.state.field(undoField, false);
           const sel = view.state.selection.main;
           if (!u || !sel.empty || sel.head !== u.at) return false;
-          view.dispatch({ changes: { from: u.from, to: u.to, insert: u.literal }, selection: { anchor: u.from + u.literal.length }, userEvent: 'delete', effects: setUndo.of(null) });
+          view.dispatch({ changes: { from: u.from, to: u.to, insert: u.literal }, selection: { anchor: u.back ?? u.from + u.literal.length }, userEvent: 'delete', effects: setUndo.of(null) });
           return true;
         },
       },

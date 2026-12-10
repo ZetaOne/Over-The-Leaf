@@ -29,7 +29,7 @@ import { trackField, trackConfig, trackExtension, setChanges, untracked, trackAs
 import { visualMode } from './visual';
 import * as RE from './richedit';
 import { keyLabel } from './platform';
-import { autoFormat, mathPreview, selectionBubble, slashSource, type BubbleAct } from './assist';
+import { autoFormat, mathPreview, typstMathPreview, selectionBubble, slashSource, type BubbleAct } from './assist';
 
 // ---------- languages ----------
 const latexLang = StreamLanguage.define(stex);
@@ -256,6 +256,8 @@ export class Editor {
         { key: 'Mod-Shift-7', run: () => this.list('enumerate') },
         { key: 'Mod-Shift-8', run: () => this.list('itemize') },
         RE.listEnter(() => this.lang),
+        // Tab / Shift-Tab on a list item nests it under the item above or moves it back out (Word/Docs).
+        { key: 'Tab', run: (v) => !!this.lang && RE.nestItems(v, this.lang), shift: (v) => !!this.lang && RE.unnestItems(v, this.lang) },
         ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap,
         ...completionKeymap, ...lintKeymap, indentWithTab,
         { key: 'Mod-/', run: toggleComment },
@@ -332,7 +334,7 @@ export class Editor {
     return [
       s.autoFormat && tex ? autoFormat(() => this.lang) : [],
       s.selectionBar ? selectionBubble({ lang: () => this.lang, act: (a) => this.onBubble?.(a) }) : [],
-      s.mathPreview && tex ? mathPreview() : [],
+      s.mathPreview ? (tex ? mathPreview() : typstMathPreview()) : [],
     ];
   }
 
@@ -342,29 +344,38 @@ export class Editor {
     const L = this.lang, dt = e.clipboardData;
     if (!L || !settings.get().richPaste || !dt) return false;
     const html = dt.getData('text/html'), plain = (dt.getData('text/plain') || '').replace(/\r\n?/g, '\n');
-    if (!html || !plain.trim() || dt.types.includes('vscode-editor-data')) return false;
-    // LaTeX or Typst source copied from a page is pasted as it is.
-    if (L === 'tex' && /\\(begin|end|section|usepackage|documentclass)\b|\\[a-zA-Z]+\{|\$[^$\n]+\$/.test(plain)) return false;
-    if (L === 'typ' && /^\s*#(set|show|let|import)\b/m.test(plain)) return false;
+    if (!plain.trim() || dt.types.includes('vscode-editor-data')) return false;
     const sel = view.state.selection.main;
     const ctx = view.state.doc.sliceString(Math.max(0, sel.from - 4000), sel.from);
     if (RE.mathAt(ctx, ctx.length, L) || (L === 'tex' && RE.insideEnv(ctx, ctx.length, 'verbatim|lstlisting|minted|comment'))) return false;
+    // Bare web addresses in LaTeX prose become \url{…} (not in source someone copied, nor inside an argument).
+    const links = L === 'tex' && !/\\/.test(plain) && !RE.inArgument(ctx, ctx.length) ? RE.linkifyTex(plain) : null;
+    // LaTeX or Typst source copied from a page is pasted as it is.
+    const source = (L === 'tex' && /\\(begin|end|section|usepackage|documentclass)\b|\\[a-zA-Z]+\{|\$[^$\n]+\$/.test(plain)) || (L === 'typ' && /^\s*#(set|show|let|import)\b/m.test(plain));
+    const rich = !!html && !source;
+    if (!rich && !links) return false;
     e.preventDefault();
     const from = sel.from, path = this.path;
     view.dispatch({ changes: { from, to: sel.to, insert: plain }, selection: { anchor: from + plain.length }, userEvent: 'input.paste', scrollIntoView: true });
-    import('./htmlpaste').then(({ htmlToMarkup }) => {
-      const out = htmlToMarkup(html, L);
-      if (!out || this.path !== path || out.text === plain) return;
-      if (this.view.state.sliceDoc(from, from + plain.length) !== plain) return;
+    /** Swap the plain text just pasted for `text`, as its own undo step. */
+    const swap = (text: string, packages: string[], note: string) => {
+      if (this.path !== path || text === plain || this.view.state.sliceDoc(from, from + plain.length) !== plain) return;
       this.view.dispatch({
-        changes: { from, to: from + plain.length, insert: out.text }, selection: { anchor: from + out.text.length },
+        changes: { from, to: from + plain.length, insert: text }, selection: { anchor: from + text.length },
         userEvent: 'input.paste', annotations: isolateHistory.of('before'), scrollIntoView: true,
       });
-      out.packages.forEach((p) => this.onNeedPackage?.(p));
-      this.onNotice?.(`Kept the formatting from the clipboard. ${keyLabel('Mod-z')} gives plain text; ${keyLabel('Mod-Shift-v')} always pastes plain.`);
+      packages.forEach((p) => this.onNeedPackage?.(p));
+      this.onNotice?.(`${note} ${keyLabel('Mod-z')} gives plain text; ${keyLabel('Mod-Shift-v')} always pastes plain.`);
+    };
+    const linked = () => { if (links) swap(links, ['hyperref'], 'Web addresses became links.'); };
+    if (!rich) { linked(); return true; }
+    import('./htmlpaste').then(({ htmlToMarkup }) => {
+      const out = htmlToMarkup(html, L);
+      if (out) swap(out.text, out.packages, 'Kept the formatting from the clipboard.'); else linked();
     }).catch(() => {});
     return true;
   }
+
 
   private keymapFor(s: Settings): Extension {
     return s.keymap === 'vim' ? vim() : s.keymap === 'emacs' ? emacs() : [];

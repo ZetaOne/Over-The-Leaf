@@ -763,7 +763,7 @@ export class App {
       sel: r.to - r.from, cursors: st.selection.ranges.length,
       words: r.to > r.from && r.to - r.from < 80 && !selText.includes('\n'),
       list: L ? RE.listKindAt(st, L) : null,
-      table: L === 'tex' ? !!RE.tableAt(doc, r.head) : false,
+      table: L === 'tex' ? !!RE.tableAt(doc, r.head) : L === 'typ' ? !!RE.typTableAt(doc, r.head) : false,
       math: L ? RE.mathAt(doc, r.head, L) : null,
       figure: L === 'tex' ? !!RE.insideEnv(doc, r.head, 'figure\\*?|wrapfigure|subfigure') : false,
       cite: /\\(no)?cite[a-zA-Z]*\*?(\[[^\]]*\]){0,2}\{[^}]*$/.test(before),
@@ -1372,16 +1372,29 @@ export class App {
   }
 
   // ---------- tables ----------
+  /** Whether `at` is inside some table(...) call, parsable or not. */
+  private cursorInTypTable(doc: string, at: number) {
+    for (const m of doc.slice(0, at).matchAll(/(?<![.\w])table\(/g)) {
+      let depth = 0;
+      for (let i = m.index! + 5; i < doc.length; i++) { const c = doc[i]; if (c === '(') depth++; else if (c === ')' && --depth === 0) { if (i >= at) return true; break; } }
+    }
+    return false;
+  }
   /** Grid editor for the table at `pos` (or the cursor); with no table there, makes a new one. */
   private tableEditor(pos?: number) {
     const L = this.editor.lang;
     if (!L) return toast('Tables can be added in .tex and .typ files', 'info');
     const doc = this.editor.doc;
-    const found = L === 'tex' ? RE.tableAt(doc, pos ?? this.editor.cursor) : null;
+    const at = pos ?? this.editor.cursor;
+    const found = L === 'tex' ? RE.tableAt(doc, at) : null;
+    const typFound = L === 'typ' ? RE.typTableAt(doc, at) : null;
     if (found && /(^|[^\\])%/.test(doc.slice(found.from, found.to))) return toast('This table has % comments inside it, so it is safer to edit it in the source.', 'info');
-    const t: RE.TableModel = found || RE.newTable(3, 3);
-    if (!found) t.rows[0].cells = t.rows[0].cells.map((_, i) => `Header ${i + 1}`);
-    const detected = found ? RE.detectBorders(found) : 'header';
+    if (L === 'typ' && !typFound && /(?<![.\w])table\(/.test(doc.slice(Math.max(0, at - 3000), at + 200)) && this.cursorInTypTable(doc, at))
+      return toast('This table uses features the grid can’t show (row spans, vertical lines or computed cells), so it is safer to edit it in the source.', 'info');
+    if (typFound && /(^|\s)\/\//.test(doc.slice(typFound.from, typFound.to))) return toast('This table has // comments inside it, so it is safer to edit it in the source.', 'info');
+    const t: RE.TableModel = found || typFound || RE.newTable(3, 3);
+    if (!found && !typFound) t.rows[0].cells = t.rows[0].cells.map((_, i) => `Header ${i + 1}`);
+    const detected = found ? RE.detectBorders(found) : typFound ? RE.detectTypBorders(typFound) : 'header';
     const borders = h('select', { class: 'input' },
       ...(detected === 'keep' ? [h('option', { value: 'keep' }, 'Keep as they are')] : []),
       h('option', { value: 'header' }, 'Lines above and below the header'),
@@ -1436,23 +1449,25 @@ export class App {
     };
     draw();
     const addCol = () => { sync(); t.cols.push('l'); for (const r of t.rows) { r.cells.push(''); r.spans.push(1); } draw(); };
-    const m = modal(found ? 'Edit table' : 'Insert table', h('div', null,
+    const editing = !!(found || typFound);
+    const m = modal(editing ? 'Edit table' : 'Insert table', h('div', null,
       h('div', { class: 'tbl-scroll' }, grid),
       h('div', { class: 'row', style: 'margin:8px 0 4px;gap:8px' },
         h('button', { class: 'btn', onclick: () => addRow(t.rows.length) }, '＋ Row'),
         h('button', { class: 'btn', onclick: addCol }, '＋ Column'),
         h('span', { class: 'grow' }),
-        h('span', { class: 'small muted' }, 'Tab moves to the next cell; Tab in the last cell adds a row. Cells can hold LaTeX ($x^2$, \\textbf{…}).')),
+        h('span', { class: 'small muted' }, `Tab moves to the next cell; Tab in the last cell adds a row. Cells can hold ${L === 'typ' ? 'Typst ($x^2$, *bold*)' : 'LaTeX ($x^2$, \\textbf{…})'}.`)),
       h('div', { class: 'row', style: 'gap:12px;align-items:flex-end' },
         h('label', { class: 'field grow' }, h('span', null, 'Lines'), borders),
         L === 'tex' ? h('label', { class: 'check-row', style: 'margin-bottom:14px' }, vbars, ' Vertical lines between columns') : ''),
-      t.merged ? h('div', { class: 'small muted', style: 'margin-top:4px' }, 'This table has merged cells (\\multicolumn / \\multirow). They are kept as written; check them after adding or removing columns.') : '',
-      found ? '' : h('div', { class: 'row', style: 'gap:12px' }, h('label', { class: 'field grow' }, h('span', null, 'Caption'), cap), h('label', { class: 'field grow' }, h('span', null, 'Label'), label))), [
+      t.merged ? h('div', { class: 'small muted', style: 'margin-top:4px' }, `This table has merged cells (${L === 'typ' ? 'colspan' : '\\multicolumn / \\multirow'}). They are kept as written; check them after adding or removing columns.`) : '',
+      editing ? '' : h('div', { class: 'row', style: 'gap:12px' }, h('label', { class: 'field grow' }, h('span', null, 'Caption'), cap), h('label', { class: 'field grow' }, h('span', null, 'Label'), label))), [
       { label: 'Cancel' },
-      { label: found ? 'Update table' : 'Insert table', primary: true, onClick: () => {
+      { label: editing ? 'Update table' : 'Insert table', primary: true, onClick: () => {
         sync();
         t.bars = vbars.checked;
         const b = borders.value as RE.Borders;
+        if (typFound) { this.editor.replaceRange(typFound.from, typFound.to, RE.typstTableOut(t, b, typFound.typ)); return; }
         if (L === 'typ') {
           this.insertBlock(`#figure(\n  ${RE.typstTable(t, b)},\n  caption: [${cap.value}],\n) <${label.value}>`);
           return;

@@ -9,7 +9,7 @@ import wasmUrl from '@myriaddreamin/typst-ts-web-compiler/wasm?url';
 import { instrument, POSITIONS, POSITIONS_SELECTOR } from './typst-sync';
 
 /** sync: compile an instrumented copy and return marker positions instead of a PDF (see typst-sync.ts). */
-export interface TypstJob { id: number; files: Record<string, string | Uint8Array>; mainFile: string; fontBase: string; sync?: boolean }
+export interface TypstJob { id: number; files: Record<string, string | Uint8Array>; mainFile: string; fontBase: string; sync?: boolean; preview?: string }
 export interface TypstDiag { severity: string; path: string; range: string; message: string; package?: string }
 export interface TypstResult { id: number; pdf?: Uint8Array; diagnostics: TypstDiag[]; error?: string; ms: number; points?: unknown }
 
@@ -42,6 +42,14 @@ self.onmessage = async (ev: MessageEvent<TypstJob>) => {
     ready ??= init(job.fontBase);
     await ready;
     const c = compiler!;
+    if (job.preview !== undefined) {
+      // A small standalone document (the maths preview): leave the project's files as they are.
+      c.addSource('/' + job.mainFile, job.preview);
+      const res = await c.compile({ mainFilePath: '/' + job.mainFile, format: 1, diagnostics: 'full' });
+      const out: TypstResult = { id: job.id, pdf: res.result, diagnostics: (res.diagnostics || []) as TypstDiag[], ms: performance.now() - t0 };
+      (self as unknown as Worker).postMessage(out, out.pdf ? [out.pdf.buffer] : []);
+      return;
+    }
     const next = new Set<string>();
     for (const [path, content] of Object.entries(job.files)) {
       if (path.startsWith('.overtheleaf/') || path.startsWith('.git/')) continue;

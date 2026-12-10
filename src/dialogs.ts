@@ -325,7 +325,7 @@ export function settingsDialog(app: App | null) {
         check('autocomplete', 'Autocomplete commands, \\ref, \\cite and files'), check('closeBrackets', 'Auto-close brackets'),
         check('autoFormat', 'Auto-format as you type: “- ”, “1. ”, “# ” and quotes; “/” opens the insert menu'),
         check('selectionBar', 'Formatting bubble over selected text'),
-        check('mathPreview', 'Show rendered maths above the formula you are editing'),
+        check('mathPreview', 'Show the rendered maths next to the formula you are editing (LaTeX and Typst)'),
         check('richPaste', 'Keep formatting when pasting from Word, Docs or web pages'),
         field('Your display name (comments, collaboration)', bind('displayName', h('input', { class: 'input' })))),
       Compiler: () => h('div', null,
