@@ -74,9 +74,24 @@ export function citeKeys(files: Record<string, FileContent>): { key: string; inf
 
 export interface BibEntry { key: string; type: string; title: string; author: string; year: string; venue: string; file: string; names: string[]; doi: string; url: string }
 
+const TEX_ACCENT: Record<string, string> = { "'": '\u0301', '`': '\u0300', '^': '\u0302', '"': '\u0308', '~': '\u0303', '=': '\u0304', '.': '\u0307',
+  u: '\u0306', v: '\u030C', H: '\u030B', c: '\u0327', k: '\u0328', r: '\u030A' };
+const TEX_LETTER: Record<string, string> = { ss: 'ß', o: 'ø', O: 'Ø', ae: 'æ', AE: 'Æ', oe: 'œ', OE: 'Œ', aa: 'å', AA: 'Å', l: 'ł', L: 'Ł', i: 'ı', j: 'ȷ', '&': '&', '%': '%', '_': '_', '$': '$', '#': '#' };
+
+/** Turn TeX accents and special letters (St{\'e}fan, G\"{o}del, {\o}, \ss) into Unicode. */
+export function texToUnicode(v: string) {
+  return v
+    .replace(/\\(['`^"~=.]|[uvHckr](?=[\s{]))\s*(?:\{\s*(\\?[a-zA-Z])\s*\}|(\\?[a-zA-Z]))/g, (_m, a, b1, b2) => {
+      const base = (b1 || b2).replace(/^\\([ij])$/, '$1');
+      return (base + TEX_ACCENT[a]).normalize('NFC');
+    })
+    .replace(/\\([&%_$#])/g, '$1')
+    .replace(/\\([a-zA-Z]{1,2})(?![a-zA-Z])\s*(?:\{\})?/g, (m, w) => (w in TEX_LETTER && !(w in TEX_ACCENT) ? TEX_LETTER[w] : m));
+}
+
 /** Strip TeX markup from a bib field for display. */
 function plainField(v: string) {
-  return v.replace(/\\[a-zA-Z]+\*?\s*/g, '').replace(/[{}]/g, '').replace(/~/g, ' ').replace(/\s+/g, ' ').trim();
+  return texToUnicode(v).replace(/\\[a-zA-Z]+\*?\s*/g, '').replace(/[{}]/g, '').replace(/~/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 /** BibTeX entries with the fields a citation picker shows. */

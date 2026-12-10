@@ -1,7 +1,7 @@
 {
   "name": "over-the-leaf",
-  "version": "0.1.0",
-  "description": "Local-first, open-source LaTeX editor: WebAssembly TeX Live in the browser, GitHub sync, P2P collaboration, agent-drivable via MCP.",
+  "version": "0.2.0",
+  "description": "Local-first, open-source LaTeX and Typst editor: WebAssembly TeX Live and Typst in the browser, Word-style editing with a visual equation editor, GitHub sync, P2P collaboration, agent-drivable via MCP.",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",

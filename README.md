@@ -27,12 +27,13 @@
 - **Works offline** after the first visit: TeX Live and Typst are cached by the browser.
 - **Fast enough to live in.** Recompiles are incremental (often under a second for LaTeX), and Typst updates the preview as you type.
 - **Batteries included.** 66 built-in templates (journals, conferences, theses, slides, posters, CVs), 834 Typst Universe templates, a gallery of GitHub template repos, and your own template library.
+- **Edits like a word processor, writes LaTeX.** A Word-style toolbar, a visual equation editor, paste from Word and Google Docs, a `/` insert menu, citation and reference pickers with hover cards, and symbols for maths, physics, chemistry and statistics. The file stays ordinary LaTeX or Typst.
 - **Plays well with others.** GitHub push/pull, sync with a folder on disk, peer-to-peer live collaboration, version history, review comments, and an MCP bridge for AI agents.
 
 ## Contents
 
 - [Using it](#using-it)
-  - [Start a project](#start-a-project) · [Browse templates](#browse-templates) · [Errors and SyncTeX](#errors-logs-and-synctex) · [Typst](#typst) · [Visual mode and track changes](#visual-mode-and-track-changes) · [Shortcuts panel](#shortcuts-panel) · [Organise projects](#organise-projects) · [Themes](#themes)
+  - [Start a project](#start-a-project) · [Browse templates](#browse-templates) · [Errors and SyncTeX](#errors-logs-and-synctex) · [Typst](#typst) · [Editing like a word processor](#editing-like-a-word-processor) · [Maths and science](#maths-and-science) · [Visual mode and track changes](#visual-mode-and-track-changes) · [Shortcuts panel](#shortcuts-panel) · [Organise projects](#organise-projects) · [Themes](#themes)
   - [GitHub, folders, history, collaboration](#github-folders-history-and-collaboration) · [Keyboard shortcuts](#keyboard-shortcuts) · [Where your data lives](#where-your-data-lives)
 - [Adding your own templates](#adding-your-own-templates)
 - [Install and run it yourself](#install-and-run-it-yourself)
@@ -110,10 +111,12 @@ the exact source line, and **→ PDF** highlights the exact spot. Both work acro
 
 <p align="center"><img src="docs/media/typst.gif" alt="Typing a heading, inline maths and a table into a Typst document; the PDF preview updates after each keystroke, in about 30 ms" width="800"></p>
 
-### Visual mode and track changes
+### Editing like a word processor
 
-**Editing like a word processor.** The bar above the text works like Word or Google Docs, and
-writes ordinary LaTeX (or Typst) for you:
+The bar above the text works like Word or Google Docs, and writes ordinary LaTeX (or Typst) for
+you:
+
+<p align="center"><img src="docs/media/editing.png" alt="Visual mode: a highlighted phrase, a citation shown as (Harris et al., 2020) with a hover card giving the paper's title, authors, journal and DOI, a rendered equation with its label, coloured text, and the compiled PDF beside it" width="900"></p>
 
 - **Paragraph style** menu (*Normal text*, *Heading 1–4*, plus *Chapter* in books and theses).
   It shows the style of the line you're on.
@@ -146,6 +149,45 @@ writes ordinary LaTeX (or Typst) for you:
   `Fig.~\ref{…}` and friends are written for you. Headings, captioned figures and tables, and
   equations that have no label yet are listed too: picking one adds a readable label
   (`fig:growth-curves`) and the reference in one go.
+While you type:
+
+- **Selection bubble**: select text and a small bar appears over it: bold, italic, underline,
+  code, link, make it maths, comment.
+- **“/” menu**: type `/` on an empty line for headings, lists, tables, images, equations,
+  citations, symbols, footnotes, quotes, code blocks, page breaks and a table of contents.
+  Keep typing to filter (`/tab`, `/eq`).
+- **Auto-format** (LaTeX): at the start of a line `- ` starts a bulleted list, `1. ` a numbered
+  one, `# ` / `## ` / `### ` a heading, and `"quotes"` become ``` ``quotes'' ```. `## ` on the
+  last, empty item of a list ends the list and starts the heading. Backspace straight afterwards
+  puts back exactly what you typed.
+- **Paste from Word, Google Docs or a web page** keeps bold, italics, underline, sub- and
+  superscripts, links, headings, nested lists, quotes, code blocks, tables (with merged cells)
+  and maths copied from KaTeX pages or Wikipedia. Special characters (`%`, `&`, `_`, `$`…) are
+  escaped, and bare web addresses become `\url{…}` (also when pasting plain text into LaTeX
+  prose). One undo gives the plain text back; Ctrl+Shift+V always pastes plain text. LaTeX
+  source copied from a page, or anything pasted inside a command's `{…}`, is pasted as it is.
+- **Hover cards**: rest the mouse on a `\cite`, `\ref` (or Typst `@key`) to see what it points to:
+  the paper's title, authors, journal, year and DOI link; the figure or table caption; the
+  section title; or the equation, rendered. Keys with no entry or label are flagged, and *Go to
+  it* opens the place it is defined.
+- **Move sections by dragging them in the outline**: a section moves with its text and its
+  subsections (drop on the top or bottom half of another heading); one undo puts it back.
+
+Each of these can be switched off in **⚙ Settings → Editor**.
+
+Missing packages (`graphicx`, `hyperref`, `booktabs`, `multirow`, `xcolor`, `soul`, `amssymb`,
+`mhchem`…) and a bibliography are added to the main file when a feature needs them, with a note
+saying so.
+
+### Maths and science
+
+<p align="center"><img src="docs/media/equation-editor.png" alt="The equation editor editing E = ∫₀ᵀ P(t) dt, with its LaTeX shown underneath and the on-screen keyboard open on the Physics tab: ℏ, bra and ket, commutator, ∇·, ∇×, physical constants and units" width="760"></p>
+
+- **Maths preview**: with the cursor in a formula, its rendered form floats beside it (below
+  display maths, above inline maths) and updates as you type, in both code and visual mode.
+  Typst maths is drawn by the Typst compiler itself, so it looks exactly as in the PDF and can
+  use the file's own `#let` definitions; while a formula is unfinished the last good picture
+  stays, faded.
 - **√x Equation editor** (Alt+=, as in Word, or **✎ Edit** on the maths preview): build or edit a
   formula visually — type “sqrt”, “alpha”, “/” for a fraction, “^” to raise — with an on-screen
   keyboard that has Calculus, Algebra, Physics and Statistics tabs next to numbers, symbols and
@@ -162,41 +204,10 @@ writes ordinary LaTeX (or Typst) for you:
   `$…$`; chemistry is inserted as it is (and inside `\ce{…}` without another `\ce`). Packages are
   added when needed (`amssymb`, `amsmath`, `mhchem`). In Typst, chemistry is written as upright
   maths (`$"H"_2"O"$`).
+- **Chemistry** written with `\ce{…}` (mhchem) is drawn like maths in visual mode, both inside
+  formulas and in running text, and in the maths preview.
 
-While you type:
-
-- **Selection bubble**: select text and a small bar appears over it: bold, italic, underline,
-  code, link, make it maths, comment.
-- **“/” menu**: type `/` on an empty line for headings, lists, tables, images, equations,
-  citations, symbols, footnotes, quotes, code blocks, page breaks and a table of contents.
-  Keep typing to filter (`/tab`, `/eq`).
-- **Auto-format** (LaTeX): at the start of a line `- ` starts a bulleted list, `1. ` a numbered
-  one, `# ` / `## ` / `### ` a heading, and `"quotes"` become ``` ``quotes'' ```. `## ` on the
-  last, empty item of a list ends the list and starts the heading. Backspace straight afterwards
-  puts back exactly what you typed.
-- **Maths preview**: with the cursor in a formula, its rendered form floats beside it (below
-  display maths, above inline maths) and updates as you type, in both code and visual mode.
-  Typst maths is drawn by the Typst compiler itself, so it looks exactly as in the PDF and can
-  use the file's own `#let` definitions; while a formula is unfinished the last good picture
-  stays, faded.
-- **Paste from Word, Google Docs or a web page** keeps bold, italics, underline, sub- and
-  superscripts, links, headings, nested lists, quotes, code blocks, tables (with merged cells)
-  and maths copied from KaTeX pages or Wikipedia. Special characters (`%`, `&`, `_`, `$`…) are
-  escaped, and bare web addresses become `\url{…}` (also when pasting plain text into LaTeX
-  prose). One undo gives the plain text back; Ctrl+Shift+V always pastes plain text. LaTeX
-  source copied from a page, or anything pasted inside a command's `{…}`, is pasted as it is.
-
-- **Hover cards**: rest the mouse on a `\cite`, `\ref` (or Typst `@key`) to see what it points to:
-  the paper's title, authors, journal, year and DOI link; the figure or table caption; the
-  section title; or the equation, rendered. Keys with no entry or label are flagged, and *Go to
-  it* opens the place it is defined.
-- **Move sections by dragging them in the outline**: a section moves with its text and its
-  subsections (drop on the top or bottom half of another heading); one undo puts it back.
-
-Each of these can be switched off in **⚙ Settings → Editor**.
-
-Missing packages (`graphicx`, `hyperref`, `booktabs`) and a bibliography are added to the main
-file when a feature needs them, with a note saying so.
+### Visual mode and track changes
 
 Two buttons in the editor toolbar:
 
@@ -307,7 +318,7 @@ Vim and Emacs keybindings are in Settings → Editor.
 
 Everything is stored in **this browser** (IndexedDB): projects, history, comments, saved templates
 and settings. Nothing is uploaded unless you push to GitHub, link Google Drive or start a live
-session. To move to another computer, link the project to Google Drive, push it to GitHub, or
+session. Adding a reference by DOI or arXiv ID sends just that identifier to Crossref or doi.org. To move to another computer, link the project to Google Drive, push it to GitHub, or
 download a `.zip`.
 
 - **Back up:** Settings → Reset → *Download a backup of all projects (.zip)*, or select projects and click *.zip*.
@@ -617,7 +628,10 @@ There are two alternatives:
 | **Compile in the browser** | pdfLaTeX, XeLaTeX, LuaLaTeX, plus BibTeX, Biber (BibLaTeX) and makeindex, using [texlyre-busytex](https://github.com/TeXlyre/texlyre-busytex) (TeX Live 2026 → WASM) in a Web Worker. Recompiles are incremental, like latexmk: extra passes, BibTeX and makeindex run only when references, citations, `.bib` files or index entries change. |
 | **Typst** | The official [Typst](https://github.com/typst/typst) compiler in WebAssembly ([typst.ts](https://github.com/Myriad-Dreamin/typst.ts)), loaded only when a Typst project is opened. Live preview (typically 5–30 ms per compile), highlighting, autocomplete, linting and folding ([codemirror-lang-typst](https://github.com/kxxt/codemirror-lang-typst)), formatting with [typstyle](https://github.com/Enter-tainer/typstyle), click-to-jump between PDF and source. Fonts are self-hosted, so it works offline. |
 | **LaTeX → Typst** | Adds a `.typ` next to every `.tex`: sections, emphasis, lists, maths via [tex2typst](https://github.com/qwinsi/tex2typst), figures, tables, code, citations, cross-references and bibliography. Commands without a Typst equivalent are listed at the top. Pasting LaTeX maths into a `.typ` file converts it. |
-| **Editor** | CodeMirror 6 with LaTeX/BibTeX highlighting; autocomplete for commands, environments, `\ref`, `\cite` (from your .bib), `\input` and `\includegraphics`; folding; find & replace; spell check; Vim/Emacs keybindings; formatting toolbar; symbol palette; figure, table and reference inserters; document outline. |
+| **Editor** | CodeMirror 6 with LaTeX/BibTeX highlighting; autocomplete for commands, environments, `\ref`, `\cite` (from your .bib), `\input` and `\includegraphics`; folding; find & replace; spell check; Vim/Emacs keybindings; document outline with drag-to-move sections. |
+| **Word-style editing** | Toolbar with paragraph styles, B/I/U, colour and highlight, lists (Tab to nest), links; image, table-grid, citation and cross-reference inserters; selection bubble; `/` insert menu; typed auto-format; paste from Word, Google Docs and web pages; a shortcuts panel that suggests keys for what you're doing, with Mac or Windows/Linux keys. |
+| **Maths and science** | Live maths preview (KaTeX for LaTeX, the Typst compiler for Typst); visual equation editor ([MathLive](https://github.com/arnog/mathlive), MIT, bundled, offline); symbol palette with calculus, linear algebra, statistics, physics, units and chemistry (`\ce` via KaTeX's mhchem). |
+| **References** | Citation picker over your `.bib`; add a reference by DOI or arXiv ID (Crossref / doi.org); cross-reference picker that adds missing labels; hover cards for `\cite` and `\ref` (title, authors, DOI, caption, rendered equation); *(Author, year)* chips in visual mode. |
 | **PDF preview** | pdf.js with zoom, fit width/page, selectable text and dark mode. |
 | **Projects** | Multi-file projects, folders, drag & drop and upload, zip import/export, rename/move, main-document selection, duplicate, archive, groups, bulk actions, storage overview. |
 | **Themes** | Each theme is a small set of CSS variables in `src/themes.ts`. |
@@ -644,6 +658,14 @@ src/
   typst-sync.ts  exact PDF ↔ source jumps for Typst (position markers in a throwaway compile)
   track.ts       track changes: CodeMirror field, accept/reject, line diff for agent edits
   visual.ts      visual mode for LaTeX (decorations + KaTeX)
+  richedit.ts    Word-style commands: formatting, styles, lists (nesting), links, colours, table models (LaTeX + Typst)
+  assist.ts      maths preview, selection bubble, "/" menu, typed auto-format
+  htmlpaste.ts   paste from Word / Docs / web pages → LaTeX or Typst
+  refcards.ts    hover cards for \cite / \ref and (Author, year) chips
+  mathedit.ts    equation editor (MathLive)   typmath.ts  Typst maths preview images
+  doi.ts         DOI / arXiv → BibTeX lookup   latex-data.ts  commands, packages, symbol palette data
+  texttools.ts   outline, labels, bib entries, word count, diff
+  shortcuts.ts   shortcuts panel data and ranking   coach.ts  tips   platform.ts  Mac vs other keys
   tex/minted.sty listings-based stand-in for minted
   agent.ts       window API + WebSocket client for the MCP bridge
   templates*.ts  built-in templates + GitHub gallery   themes.ts   themes
@@ -657,7 +679,10 @@ docs/media/      screenshots and GIFs in this README
 ## Limitations and roadmap
 
 - No shell escape: the engine runs in a browser sandbox. `minted` is covered by a stand-in, but packages that run external programs (`svg` via Inkscape, `gnuplottex`…) won't work.
-- Visual mode is a view of the LaTeX source, not a word processor. Tables and custom environments stay as source. In a live session each person's tracked changes are recorded on their own side, and the last person to save `changes.json` wins.
+- Visual mode is a view of the LaTeX source, not a word processor: tables (edit them in the grid) and custom environments stay as source. There is no visual mode for Typst yet. In a live session each person's tracked changes are recorded on their own side, and the last person to save `changes.json` wins.
+- Citation chips and hover cards show author and year, not the numbers your bibliography style prints, and references show what they point to rather than "Figure 3".
+- The equation editor reads most Typst maths but not everything (custom functions, `#` code); such formulas are left for the source. The Typst maths preview knows the file's own single-line `#let` and `#import` lines only.
+- The table grid can't merge cells downwards in Typst tables, or edit Typst tables with row spans or vertical lines.
 - Folder sync needs a Chromium-based browser. Other browsers can use Google Drive sync instead.
 - Typst: the bundled compiler is Typst 0.15.1. Universe templates that need a newer Typst are offered in their newest compatible version or hidden.
 - A desktop wrapper (Tauri) would remove the need for the OAuth proxy and allow larger local TeX trees.
