@@ -35,7 +35,12 @@ async function init(fontBase: string) {
   compiler = c;
 }
 
-self.onmessage = async (ev: MessageEvent<TypstJob>) => {
+// One job at a time: they share one compiler, and a job waiting on a package download must not
+// let another (the instrumented sync copy, a maths snippet) change the sources under it.
+let chain: Promise<void> = Promise.resolve();
+self.onmessage = (ev: MessageEvent<TypstJob>) => { chain = chain.then(() => handle(ev)).catch(() => {}); };
+
+async function handle(ev: MessageEvent<TypstJob>) {
   const job = ev.data;
   const t0 = performance.now();
   try {
@@ -81,4 +86,4 @@ self.onmessage = async (ev: MessageEvent<TypstJob>) => {
     ready = compiler ? ready : null;
     (self as unknown as Worker).postMessage({ id: job.id, diagnostics: [], error: e instanceof Error ? e.message : String(e), ms: performance.now() - t0 } satisfies TypstResult);
   }
-};
+}

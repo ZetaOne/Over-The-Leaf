@@ -29,7 +29,9 @@ export async function typstMathImage(body: string, display: boolean, color: stri
   let url: string | null = null;
   if (pdf) {
     try {
-      const doc = await pdfjs.getDocument({ data: pdf }).promise;
+      const task = pdfjs.getDocument({ data: pdf });
+      try {
+      const doc = await task.promise;
       const page = await doc.getPage(1);
       const dpr = Math.max(1, window.devicePixelRatio || 1);
       const vp = page.getViewport({ scale: CSS_SCALE * dpr });
@@ -37,7 +39,7 @@ export async function typstMathImage(body: string, display: boolean, color: stri
       canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height);
       await page.render({ canvas, canvasContext: canvas.getContext('2d')!, viewport: vp, background: 'rgba(0,0,0,0)' } as never).promise;
       url = canvas.toDataURL('image/png');
-      void doc.cleanup();
+      } finally { void task.destroy(); } // the whole document, not only its pages, or each preview stays in the pdf.js worker
     } catch { url = null; }
   }
   if (cache.size > 200) cache.delete(cache.keys().next().value!);

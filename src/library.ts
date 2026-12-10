@@ -36,7 +36,8 @@ export function libraryThumb(repo: string, t: LibraryTemplate): Promise<string> 
   const key = `${repo}/${t.preview}`;
   if (!thumbs.has(key)) {
     const { owner, name } = split(repo);
-    thumbs.set(key, fetchRawFile(owner, name, t.preview).then((b) => URL.createObjectURL(new Blob([b as BlobPart], { type: 'image/png' }))));
+    // A failed fetch (offline, expired token) is forgotten, so the thumbnail is tried again next time.
+    thumbs.set(key, fetchRawFile(owner, name, t.preview).then((b) => URL.createObjectURL(new Blob([b as BlobPart], { type: 'image/png' })), (e) => { thumbs.delete(key); throw e; }));
   }
   return thumbs.get(key)!;
 }

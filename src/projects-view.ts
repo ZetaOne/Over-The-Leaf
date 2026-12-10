@@ -9,7 +9,7 @@ type GroupBy = 'none' | 'group' | 'engine' | 'source' | 'edited';
 type SortBy = 'edited' | 'name' | 'created';
 
 const VIEW_KEY = 'otl-projects-view';
-const view: { tab: Tab; groupBy: GroupBy; sortBy: SortBy } = { tab: 'recent', groupBy: 'group', sortBy: 'edited', ...JSON.parse(localStorage.getItem(VIEW_KEY) || '{}') };
+const view: { tab: Tab; groupBy: GroupBy; sortBy: SortBy } = { tab: 'recent', groupBy: 'group', sortBy: 'edited', ...(() => { try { return JSON.parse(localStorage.getItem(VIEW_KEY) || '{}'); } catch { return {}; } })() };
 const saveView = () => localStorage.setItem(VIEW_KEY, JSON.stringify(view));
 
 const open = (p: Project) => (location.hash = `#/project/${p.id}`);

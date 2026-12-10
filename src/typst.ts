@@ -13,7 +13,7 @@ function getWorker() {
   if (!worker) {
     worker = new Worker(new URL('./typst-worker.ts', import.meta.url), { type: 'module' });
     worker.onmessage = (e: MessageEvent<TypstResult>) => { pending.get(e.data.id)?.(e.data); pending.delete(e.data.id); };
-    worker.onerror = (e) => { for (const [id, cb] of pending) cb({ id, diagnostics: [], error: e.message || 'Typst worker crashed', ms: 0 }); pending.clear(); worker = null; };
+    worker.onerror = (e) => { for (const [id, cb] of pending) cb({ id, diagnostics: [], error: e.message || 'Typst worker crashed', ms: 0 }); pending.clear(); worker?.terminate(); worker = null; };
   }
   return worker;
 }

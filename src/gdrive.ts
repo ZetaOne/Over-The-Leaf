@@ -23,7 +23,7 @@ let token: Token | null = (() => { try { const t = JSON.parse(sessionStorage.get
 const wantedScope = () => (settings.get().googleDriveFullAccess ? 'https://www.googleapis.com/auth/drive' : 'https://www.googleapis.com/auth/drive.file');
 export const driveConfigured = () => !!settings.get().googleClientId.trim();
 const testToken = () => (import.meta.env.DEV ? (window as unknown as { __OTL_DRIVE_TOKEN__?: string }).__OTL_DRIVE_TOKEN__ : undefined);
-export const driveSignedIn = () => !!testToken() || (!!token && token.exp > Date.now() + 30_000 && token.scope.includes(wantedScope()));
+export const driveSignedIn = () => !!testToken() || (!!token && token.exp > Date.now() + 30_000 && token.scope.split(' ').includes(wantedScope()));
 
 let gis: Promise<void> | null = null;
 function loadGis(): Promise<void> {
@@ -48,7 +48,7 @@ export async function driveSignIn(): Promise<void> {
       client_id: clientId, scope,
       callback: (r: { access_token?: string; expires_in?: number; scope?: string; error?: string; error_description?: string }) => {
         if (!r.access_token) return reject(new Error(r.error_description || r.error || 'Google sign-in failed'));
-        if (!(r.scope || '').includes(scope)) return reject(new Error('Google Drive access was not granted (tick the Drive box on Google’s consent screen)'));
+        if (!(r.scope || '').split(' ').includes(scope)) return reject(new Error('Google Drive access was not granted (tick the Drive box on Google’s consent screen)'));
         token = { value: r.access_token, exp: Date.now() + (r.expires_in || 3600) * 1000, scope: r.scope || scope };
         sessionStorage.setItem(TOKEN_KEY, JSON.stringify(token));
         resolve();
@@ -211,7 +211,11 @@ export class DriveSync {
     /** Called whenever the link's bookkeeping changes, to persist it with the project. */
     private save: (link: DriveLink) => void,
     private onStatus: (s: DriveSync) => void = () => {},
+    /** The current local content of a file, to notice edits not yet uploaded when Drive's copy changes. */
+    private local: (path: string) => FileContent | undefined = () => undefined,
   ) {}
+  private stopped = false;
+  private deliver(changes: DriveChanges) { if (changes.size && !this.stopped) this.onRemote(changes); }
 
   private set(s: DriveSync['status'], err = '') { this.status = s; this.lastError = err; this.onStatus(this); }
   private run(fn: () => Promise<void>): Promise<void> {
@@ -236,7 +240,12 @@ export class DriveSync {
 
   private async push(path: string, content: FileContent) {
     const known = this.link.files[path];
-    const f = await upload(path.split('/').pop()!, content, await this.folderFor(path), known?.id);
+    const name = path.split('/').pop()!, parent = await this.folderFor(path);
+    // The file was deleted in Drive since the last sync: create it again instead of failing on every sync.
+    const f = await upload(name, content, parent, known?.id).catch((e) => {
+      if (known?.id && /\b404\b|not found/i.test(String(e?.message ?? e))) return upload(name, content, parent);
+      throw e;
+    });
     this.link.files[path] = { id: f.id, md5: f.md5Checksum, hash: hashContent(content) };
   }
 
@@ -251,7 +260,7 @@ export class DriveSync {
         const L = local[path], R = remote.get(path), S = this.link.files[path];
         if (L !== undefined && !R) {
           if (S && S.hash === hashContent(L)) { changes.set(path, null); delete this.link.files[path]; } // deleted in Drive
-          else await this.push(path, L);
+          else { delete this.link.files[path]; await this.push(path, L); } // edited here after Drive deleted (or trashed) it: upload as a new file
         } else if (L === undefined && R) {
           if (S && S.md5 === R.md5Checksum) { await trash(R.id); delete this.link.files[path]; } // deleted here
           else { const c = await download(R.id, path); changes.set(path, c); this.link.files[path] = { id: R.id, md5: R.md5Checksum, hash: hashContent(c) }; }
@@ -269,7 +278,7 @@ export class DriveSync {
           await this.push(path, L);
         } else if (S) delete this.link.files[path];
       }
-      if (changes.size) this.onRemote(changes);
+      this.deliver(changes);
     });
     clearInterval(this.timer);
     this.timer = window.setInterval(() => { if (document.visibilityState === 'visible' && this.status !== 'signin') this.poll(); }, 15_000);
@@ -288,11 +297,26 @@ export class DriveSync {
         if (S && S.md5 === R.md5Checksum) continue;
         if (S && !R.md5Checksum) continue;
         const c = await download(R.id, path);
+        const L = this.local(path);
+        if (S && L !== undefined && hashContent(L) !== S.hash && !sameContent(c, L)) {
+          // Changed on both sides (an edit here not uploaded yet): keep ours, put Drive's next to it, upload ours.
+          changes.set(conflictName(path), c);
+          this.link.files[path] = { id: R.id, md5: R.md5Checksum, hash: '' };
+          this.queue(path, L);
+          continue;
+        }
         changes.set(path, c);
         this.link.files[path] = { id: R.id, md5: R.md5Checksum, hash: hashContent(c) };
       }
-      for (const path of Object.keys(this.link.files)) if (!remote.has(path)) { changes.set(path, null); delete this.link.files[path]; }
-      if (changes.size) this.onRemote(changes);
+      for (const path of Object.keys(this.link.files)) {
+        if (remote.has(path)) continue;
+        const L = this.local(path), S = this.link.files[path];
+        delete this.link.files[path];
+        // Deleted in Drive but edited here since: keep it and upload it again, rather than lose the edit.
+        if (L !== undefined && hashContent(L) !== S.hash) this.queue(path, L);
+        else changes.set(path, null);
+      }
+      this.deliver(changes);
     });
   }
 
@@ -309,14 +333,20 @@ export class DriveSync {
     const batch = [...this.pendingWrites];
     this.pendingWrites.clear();
     return this.run(async () => {
-      for (const [path, c] of batch) {
-        if (c === null) { const S = this.link.files[path]; if (S) { await trash(S.id); delete this.link.files[path]; } }
-        else if (this.link.files[path]?.hash !== hashContent(c)) await this.push(path, c);
+      try {
+        for (const [path, c] of batch) {
+          if (c === null) { const S = this.link.files[path]; if (S) { await trash(S.id); delete this.link.files[path]; } }
+          else if (this.link.files[path]?.hash !== hashContent(c)) await this.push(path, c);
+        }
+      } catch (e) {
+        // Keep what didn't go up for the next try (newer edits queued meanwhile win).
+        for (const [p, c] of batch) if (!this.pendingWrites.has(p)) this.pendingWrites.set(p, c);
+        throw e;
       }
     });
   }
 
-  stop() { clearInterval(this.timer); clearTimeout(this.flushTimer); }
+  stop() { this.stopped = true; clearInterval(this.timer); clearTimeout(this.flushTimer); }
 }
 
 export const driveFolderUrl = (id: string) => `https://drive.google.com/drive/folders/${id}`;

@@ -23,7 +23,8 @@ export function markupLineStarts(src: string): Map<number, number> {
     const rest = src.slice(j, j + 8);
     if (j >= n || src[j] === '\n' || src[j] === '\r') return;
     let col = j - i;
-    const head = /^(=+|-|\+)\s+/.exec(src.slice(j, j + 12));
+    if (/^(-|\+|\d+\.)[ \t]*(\r?\n|$)/.test(src.slice(j, j + 12))) return; // an empty list item: nothing to mark
+    const head = /^(=+|-|\+|\d+\.)[ \t]+/.exec(src.slice(j, j + 12)); // headings, bullets and numbered items
     if (head) col += head[0].length; // after the heading/list marker
     else if (/^[#$`<\]/)}]|^\/ /.test(rest)) return; // code, maths, raw, labels, comments, term lists
     out.set(line, col);

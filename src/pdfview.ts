@@ -51,9 +51,6 @@ export class PdfView {
     const task = pdfjs.getDocument({ data: data.slice() });
     const doc = await task.promise;
     if (token !== this.renderToken) { task.destroy(); return; }
-    const oldTask = this.task;
-    this.doc = doc;
-    this.task = task;
     const slots: PageSlot[] = [];
     for (let i = 1; i <= doc.numPages; i++) {
       const page = await doc.getPage(i);
@@ -71,7 +68,11 @@ export class PdfView {
       });
       slots.push({ el, canvas, textLayer, page, width: vp.width, height: vp.height });
     }
-    if (token !== this.renderToken) return;
+    // A newer PDF arrived while this one's pages were being read: drop this one (it was never shown).
+    if (token !== this.renderToken) { task.destroy(); return; }
+    const oldTask = this.task;
+    this.doc = doc;
+    this.task = task;
     this.observer.disconnect();
     this.pages = slots;
     c.replaceChildren(...slots.map((s) => s.el));
@@ -248,6 +249,7 @@ export class PdfView {
 /** Render page 1 of a PDF to a PNG data URL (used for template thumbnails). */
 export async function firstPagePng(data: Uint8Array, width = 400): Promise<string> {
   const task = pdfjs.getDocument({ data: data.slice() });
+  try {
   const doc = await task.promise;
   const page = await doc.getPage(1);
   const vp = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
@@ -258,6 +260,6 @@ export async function firstPagePng(data: Uint8Array, width = 400): Promise<strin
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   await page.render({ canvas, canvasContext: ctx, viewport: vp } as never).promise;
-  task.destroy();
   return canvas.toDataURL('image/png');
+  } finally { void task.destroy(); }
 }

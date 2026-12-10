@@ -392,7 +392,20 @@ const DEFAULTS: Settings = {
 const SETTINGS_KEY = 'otl-settings';
 type Listener = (s: Settings, changed: (keyof Settings)[]) => void;
 const listeners = new Set<Listener>();
-let current: Settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
+/** Stored settings; damaged JSON (a crash mid-write, a bad edit) falls back to the defaults instead of breaking the app. */
+function storedSettings(): Partial<Settings> {
+  try { const v = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; }
+}
+let current: Settings = { ...DEFAULTS, ...storedSettings() };
+// Another tab changed settings (signed in to GitHub, switched theme…): take them, so this tab doesn't write the old ones back.
+window.addEventListener('storage', (e) => {
+  if (e.key !== SETTINGS_KEY) return;
+  const next: Settings = { ...DEFAULTS, ...storedSettings() };
+  const changed = (Object.keys(next) as (keyof Settings)[]).filter((k) => JSON.stringify(next[k]) !== JSON.stringify(current[k]));
+  if (!changed.length) return;
+  current = next;
+  listeners.forEach((l) => l(current, changed));
+});
 
 export const settings = {
   get: () => current,

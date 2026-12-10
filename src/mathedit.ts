@@ -73,9 +73,14 @@ async function load() {
 let open: { close(): void } | null = null;
 
 /** Show the equation editor; resolves once it is on screen. */
+let openSeq = 0;
 export async function openMathEditor(o: MathEditOptions): Promise<void> {
   open?.close();
+  const seq = ++openSeq;
   await load();
+  // Asked twice while MathLive was loading: only the latest one opens.
+  if (seq !== openSeq) return;
+  open?.close();
   const panel = document.createElement('div');
   panel.className = 'math-editor';
   panel.innerHTML = `<div class="me-head"><span class="me-title">Equation editor</span><span class="me-hint">Type maths as you'd say it: “sqrt”, “alpha”, “/” for a fraction, “^” to raise. Enter to finish, Esc to cancel.</span></div>`;
@@ -97,6 +102,7 @@ export async function openMathEditor(o: MathEditOptions): Promise<void> {
       const b = document.createElement('button');
       b.textContent = label;
       b.className = d === display ? 'on' : '';
+      b.onmousedown = (e) => e.preventDefault(); // keep focus in the field, or its blur "change" would finish the edit
       b.onclick = () => { display = d; seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); mf.focus(); };
       seg.append(b);
     }
@@ -126,6 +132,8 @@ export async function openMathEditor(o: MathEditOptions): Promise<void> {
   const done = document.createElement('button');
   done.className = 'btn primary';
   done.textContent = 'Done';
+  // Pressing a button must not take the focus from the field first: MathLive sends "change" on blur, which finishes the edit.
+  cancel.onmousedown = done.onmousedown = (e) => e.preventDefault();
   row.append(kbBtn, spacer, cancel, done);
   panel.append(mf, src, row);
   document.body.append(panel);

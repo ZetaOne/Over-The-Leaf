@@ -490,12 +490,14 @@ export class App {
     const project = this.project;
     const saveLink = debounce(() => { if (this.project === project) { project.drive = ds.link; store.saveProject(project); } }, 500);
     const ds = new DriveSync(link, (changes) => {
+      // A sync that was already running when this project was closed or unlinked: its changes are not for the open project.
+      if (this.project !== project || this.drive !== ds) return;
       for (const [p, c] of changes) {
         if (c === null) this.removeFile(p, 'drive');
         else this.setFile(p, c, 'drive');
       }
       this.setStatus(`Picked up ${changes.size} change(s) from Google Drive`);
-    }, saveLink, () => this.updateEditorStatus());
+    }, saveLink, () => this.updateEditorStatus(), (p) => (this.project === project ? this.files.get(p) : undefined));
     this.drive = ds;
     project.drive = link;
     await store.saveProject(project);

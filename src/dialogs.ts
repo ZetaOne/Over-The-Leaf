@@ -226,7 +226,7 @@ async function driveDialog(app: App) {
       const signIn = h('button', { class: 'btn primary' }, h('span', null, 'Sign in with Google')) as HTMLButtonElement;
       signIn.onclick = async () => {
         busy(signIn, 'Waiting for Google…');
-        try { await g.driveSignIn(); if (project.drive && !app.drive) await app.startDriveSync(project.drive); render(); }
+        try { await g.driveSignIn(); if (project.drive) { if (app.drive) await app.drive.start(app.fileRecord()); else await app.startDriveSync(project.drive); } render(); } // signing in again resumes a paused sync
         catch (e) { toast((e as Error).message, 'error', 8000); render(); }
       };
       body.replaceChildren(
@@ -436,7 +436,7 @@ const AUTH_KEYS = ['githubToken', 'githubUser', 'githubClientId', 'githubOAuthPr
 
 async function resetEverything(keepTex: boolean, keepAuth: boolean) {
   // Only what the user actually stored, so built-in defaults (e.g. a new OAuth client id) still apply later.
-  const stored: Record<string, unknown> = JSON.parse(localStorage.getItem('otl-settings') || '{}');
+  const stored: Record<string, unknown> = (() => { try { return JSON.parse(localStorage.getItem('otl-settings') || '{}'); } catch { return {}; } })();
   const kept: Record<string, unknown> = {};
   if (keepAuth) for (const k of AUTH_KEYS) if (k in stored) kept[k] = stored[k];
   const level = keepTex ? localStorage.getItem('otl-auto-tex-level') : null;

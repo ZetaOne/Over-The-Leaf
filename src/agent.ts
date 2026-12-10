@@ -61,8 +61,10 @@ export class AgentBridge {
   }
 
   private set(s: BridgeStatus, d?: string) { this.status = s; this.onStatus(s, d); }
+  private rejected = false;
 
   start() {
+    this.rejected = false;
     const { agentBridgeUrl, agentBridgeToken } = settings.get();
     this.set('connecting');
     let ws: WebSocket;
@@ -73,7 +75,7 @@ export class AgentBridge {
       let msg: { type?: string; id?: number; method?: string; params?: Record<string, unknown>; error?: string };
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg.type === 'welcome') return this.set('connected');
-      if (msg.type === 'rejected') { this.set('error', msg.error || 'Bridge rejected the pairing token'); ws.close(); return; }
+      if (msg.type === 'rejected') { this.rejected = true; this.set('error', msg.error || 'Bridge rejected the pairing token'); ws.close(); return; }
       if (msg.id === undefined || !msg.method) return;
       const fn = (this.api as unknown as Record<string, (p: unknown) => Promise<unknown>>)[msg.method];
       this.onActivity(msg.method);
@@ -85,7 +87,8 @@ export class AgentBridge {
         ws.send(JSON.stringify({ id: msg.id, error: e instanceof Error ? e.message : String(e) }));
       }
     };
-    ws.onclose = () => { if (this.ws === ws) { this.ws = null; if (this.status !== 'error') this.set('connecting'); this.schedule(); } };
+    // A rejected token stays rejected: don't retry every few seconds until the user pairs again.
+    ws.onclose = () => { if (this.ws === ws) { this.ws = null; if (this.rejected) return; if (this.status !== 'error') this.set('connecting'); this.schedule(); } };
     ws.onerror = () => {};
   }
 
