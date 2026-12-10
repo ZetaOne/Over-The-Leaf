@@ -12,8 +12,24 @@ interface PageSlot {
   textLayer: HTMLDivElement;
   page?: PDFPageProxy;
   renderedScale?: number;
-  width: number; // bp
+  width: number; // bp, as displayed (after the page's /Rotate)
   height: number;
+  /** The page at scale 1, to convert between the displayed page and unrotated page coordinates. */
+  vp: ReturnType<PDFPageProxy['getViewport']>;
+}
+
+// SyncTeX and Typst positions are in the page's own (unrotated) coordinates from its top-left corner, in bp;
+// the page is shown rotated when it has /Rotate (landscape pages from pdflscape). These convert between the two.
+type Viewport = PageSlot['vp'];
+function toDisplay(vp: Viewport, r: { x: number; y: number; w: number; h: number }) {
+  const [vx, , , vy1] = vp.viewBox;
+  const [ax, ay] = vp.convertToViewportPoint(r.x + vx, vy1 - r.y);
+  const [bx, by] = vp.convertToViewportPoint(r.x + r.w + vx, vy1 - r.y - r.h);
+  return { x: Math.min(ax, bx), y: Math.min(ay, by), w: Math.abs(bx - ax), h: Math.abs(by - ay) };
+}
+function toPage(vp: Viewport, x: number, y: number): [number, number] {
+  const [px, py] = vp.convertToPdfPoint(x, y);
+  return [px - vp.viewBox[0], vp.viewBox[3] - py];
 }
 
 export class PdfView {
@@ -64,9 +80,10 @@ export class PdfView {
       el.append(canvas, textLayer);
       el.addEventListener('dblclick', (e) => {
         const r = el.getBoundingClientRect();
-        this.onInverseSearch(i, (e.clientX - r.left) / this.scale, (e.clientY - r.top) / this.scale);
+        const [x, y] = toPage(vp, (e.clientX - r.left) / this.scale, (e.clientY - r.top) / this.scale);
+        this.onInverseSearch(i, x, y);
       });
-      slots.push({ el, canvas, textLayer, page, width: vp.width, height: vp.height });
+      slots.push({ el, canvas, textLayer, page, width: vp.width, height: vp.height, vp });
     }
     // A newer PDF arrived while this one's pages were being read: drop this one (it was never shown).
     if (token !== this.renderToken) { task.destroy(); return; }
@@ -165,9 +182,10 @@ export class PdfView {
       if (!slot) continue;
       const m = document.createElement('div');
       m.className = 'synctex-mark';
+      const d = toDisplay(slot.vp, r);
       Object.assign(m.style, {
-        left: `${r.x * this.scale - 4}px`, top: `${r.y * this.scale - 3}px`,
-        width: `${r.w * this.scale + 8}px`, height: `${r.h * this.scale + 6}px`,
+        left: `${d.x * this.scale - 4}px`, top: `${d.y * this.scale - 3}px`,
+        width: `${d.w * this.scale + 8}px`, height: `${d.h * this.scale + 6}px`,
       });
       slot.el.appendChild(m);
       setTimeout(() => m.remove(), 2500);
@@ -175,7 +193,7 @@ export class PdfView {
     const r = rects[0];
     const slot = this.pages[r.page - 1];
     if (slot) {
-      this.container.scrollTo({ top: slot.el.offsetTop + r.y * this.scale - this.container.clientHeight / 3, behavior: 'smooth' });
+      this.container.scrollTo({ top: slot.el.offsetTop + toDisplay(slot.vp, r).y * this.scale - this.container.clientHeight / 3, behavior: 'smooth' });
     }
   }
 
@@ -185,7 +203,7 @@ export class PdfView {
     if (!slot?.page) return [];
     const tc = await slot.page.getTextContent();
     return tc.items.flatMap((it) => ('str' in it && it.str.trim() ? [{
-      str: it.str, x: it.transform[4], y: slot.height - it.transform[5] - (it.height || 10), w: it.width, h: it.height || 10,
+      str: it.str, x: it.transform[4] - slot.vp.viewBox[0], y: slot.vp.viewBox[3] - it.transform[5] - (it.height || 10), w: it.width, h: it.height || 10,
     }] : []));
   }
 

@@ -104,9 +104,13 @@ export class SyncTex {
       if (!file || file.startsWith('/texlive')) continue;
       let score: number;
       if (b.kind === '(' || b.kind === '[') {
-        const inside = x >= b.x && x <= b.x + b.w && y >= b.y - b.h && y <= b.y + b.d;
+        // A line of text (a short hbox) also counts a few bp above and below it: double-clicks between lines,
+        // or just under the baseline, should pick that line rather than the whole page or environment around it.
+        const pad = b.kind === '(' && b.h + b.d < 30 ? 5 : 0;
+        const inside = x >= b.x && x <= b.x + b.w && y >= b.y - b.h - pad && y <= b.y + b.d + pad;
         if (!inside) continue;
-        score = b.w * (b.h + b.d) * (b.kind === '[' ? 4 : 1); // smallest enclosing box wins
+        const off = y < b.y - b.h ? b.y - b.h - y : y > b.y + b.d ? y - b.y - b.d : 0;
+        score = b.w * (b.h + b.d + 2 * off) * (b.kind === '[' ? 4 : 1); // smallest enclosing box wins
       } else {
         const dy = Math.abs(y - b.y), dx = x - b.x;
         if (dy > 14) continue;
