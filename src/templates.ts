@@ -177,6 +177,8 @@ Closing words.
     files: {
       'main.tex': r`\documentclass{article}
 \usepackage{fontspec}
+% Latin Modern has no Greek or Cyrillic; Computer Modern Unicode does.
+\setmainfont{cmunrm.otf}[BoldFont=cmunbx.otf, ItalicFont=cmunti.otf, BoldItalicFont=cmunbi.otf]
 \begin{document}
 \section*{Unicode}
 Unicode text works directly: café, naïve, Ελληνικά, Русский, Ångström.
@@ -475,7 +477,7 @@ Suppose $p_1,\dots,p_k$ are all the primes and consider $p_1\cdots p_k+1$.
 \end{minipage}\end{center}\vspace{1em}]
 \section{Introduction}
 Body text.
-\begin{table}[h]\centering
+\begin{table}[htbp]\centering
 \begin{tabular}{lrr}\toprule Method & Accuracy & Time\\\midrule A & 0.91 & 1.2\\ B & 0.94 & 3.4\\\bottomrule\end{tabular}
 \caption{Results.}
 \end{table}
@@ -765,6 +767,7 @@ Body of the letter.
 \usepackage[margin=1in]{geometry}
 \usepackage{amsmath,amssymb,amsthm}
 \usepackage{fancyhdr}
+\setlength{\headheight}{14pt}
 \pagestyle{fancy}
 \fancyhf{}
 \lhead{Course 101 --- Homework 1}
@@ -871,7 +874,7 @@ Margin notes\marginnote{A margin note.} can hold figures and comments.
 \section{Objective}
 Determine the gravitational acceleration $g = \qty{9.81}{\metre\per\second\squared}$.
 \section{Data}
-\begin{table}[h]\centering
+\begin{table}[htbp]\centering
 \begin{tabular}{S[table-format=1.2] S[table-format=1.3]}\toprule
 {Length (\unit{\metre})} & {Period (\unit{\second})}\\\midrule
 0.25 & 1.003\\ 0.50 & 1.419\\ 0.75 & 1.738\\ 1.00 & 2.006\\\bottomrule

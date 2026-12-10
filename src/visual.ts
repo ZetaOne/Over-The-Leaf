@@ -43,7 +43,7 @@ export function xcolorCss(expr: string, defs: Record<string, string>, model?: st
     return null;
   }
   const parts = e.split('!');
-  const base = (n: string) => defs[n] || XCOLOR[n] || null;
+  const base = (n: string) => (Object.hasOwn(defs, n) ? defs[n] : Object.hasOwn(XCOLOR, n) ? XCOLOR[n] : null);
   let col = base(parts[0]);
   if (!col) return null;
   for (let i = 1; i < parts.length; i += 2) {
@@ -199,7 +199,7 @@ function scan(doc: Text) {
       // \textcolor[model]{colour}{text} and \colorbox{colour}{text}
       let j = after;
       let model: string | undefined;
-      if (s[j] === '[') { const e = s.indexOf(']', j); model = s.slice(j + 1, e); j = e + 1; }
+      if (s[j] === '[') { const e = s.indexOf(']', j); if (e < 0) j = -1; else { model = s.slice(j + 1, e); j = e + 1; } }
       if (s[j] === '{') {
         const c1 = closeBrace(s, j);
         if (c1 > 0 && s[c1 + 1] === '{') {

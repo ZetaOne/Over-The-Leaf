@@ -116,6 +116,10 @@ export class App {
     if (source !== 'drive') this.drive?.remove(path);
     if (this.collab && source !== 'collab') this.collab.deleteFile(path);
     this.editor.forget(path);
+    if (path === this.project.mainFile && !this.renaming) {
+      const next = store.guessMainFile(this.fileRecord());
+      if (next) { await this.updateProject({ mainFile: next }); toast(`${next} is now the main file`, 'info'); }
+    }
     if (this.current === path) {
       this.current = null;
       const next = this.project.mainFile && this.files.has(this.project.mainFile) ? this.project.mainFile : [...this.files.keys()].find(isTextPath);
@@ -125,21 +129,35 @@ export class App {
     this.renderOutlineSoon();
   }
 
+  private renaming = false;
+
   async renamePath(from: string, to: string) {
-    if (!this.project || from === to) return;
+    to = safePath(to);
+    if (!this.project || !to || from === to) return;
     const moves = [...this.files.keys()].filter((p) => p === from || p.startsWith(from + '/'));
     for (const p of moves) {
       const np = to + p.slice(from.length);
       if (this.files.has(np)) { toast(`${np} already exists`, 'error'); return; }
     }
-    for (const p of moves) {
-      const np = to + p.slice(from.length);
-      const c = this.files.get(p)!;
-      this.setFile(np, c, 'ui');
-      await this.removeFile(p, 'ui');
-      if (this.project.mainFile === p) await this.updateProject({ mainFile: np });
-    }
-    if (moves.includes(this.current || '')) this.openFile(to + (this.current || '').slice(from.length));
+    // Comments and suggestions move with their file.
+    this.flushTrack.flush();
+    const cur = this.current, track = this.trackData(), comments = this.comments();
+    let trackMoved = false, commentsMoved = false;
+    this.renaming = true;
+    try {
+      for (const p of moves) {
+        const np = to + p.slice(from.length);
+        const c = this.files.get(p)!;
+        this.setFile(np, c, 'ui');
+        await this.removeFile(p, 'ui');
+        if (this.project.mainFile === p) await this.updateProject({ mainFile: np });
+        if (track.files[p]) { track.files[np] = track.files[p]; delete track.files[p]; trackMoved = true; }
+        for (const cm of comments) if (cm.path === p) { cm.path = np; commentsMoved = true; }
+      }
+    } finally { this.renaming = false; }
+    if (trackMoved) this.setFile(CHANGES_PATH, JSON.stringify(track, null, 1), 'ui');
+    if (commentsMoved) this.saveComments(comments);
+    if (cur && moves.includes(cur)) this.openFile(to + cur.slice(from.length));
     this.renderTree();
   }
 
@@ -155,12 +173,18 @@ export class App {
   }
 
   // ================= project lifecycle =================
+  private openSeq = 0;
+
   async openProject(id: string) {
+    const seq = ++this.openSeq;
     await this.closeProject();
     const p = await store.getProject(id);
+    if (seq !== this.openSeq) return; // another project was opened meanwhile
     if (!p) { toast('Project not found', 'error'); this.hooks.dashboard?.(); return; }
+    const list = await store.listFiles(id);
+    if (seq !== this.openSeq) return;
     this.project = p;
-    for (const f of await store.listFiles(id)) this.files.set(f.path, f.content);
+    for (const f of list) this.files.set(f.path, f.content);
     if (!this.files.size) this.files.set('main.tex', '');
     location.hash = `#/project/${id}`;
     this.buildWorkspace();
@@ -173,6 +197,7 @@ export class App {
     this.renderOutline();
     // Re-attach a linked local folder if permission is still granted.
     const handle = await store.getHandle(id);
+    if (seq !== this.openSeq) return;
     if (handle && (await ensurePermission(handle, false))) this.startFolderSync(handle, false);
     else if (handle) this.setStatus('Linked folder needs permission — click “Folder” to reconnect');
     if (p.drive) {
@@ -202,6 +227,9 @@ export class App {
     this.editor?.dropCache();
     this.pdf?.clear();
     this.expanded.clear();
+    for (const { url } of this.imageUrls.values()) URL.revokeObjectURL(url);
+    this.imageUrls.clear();
+    if (this.binaryUrl) { URL.revokeObjectURL(this.binaryUrl); this.binaryUrl = null; }
   }
 
   // ================= editor / files UI =================
@@ -235,14 +263,15 @@ export class App {
       this.editorHost.classList.add('hidden');
       this.binaryHost.classList.remove('hidden');
       this.binaryHost.replaceChildren();
+      if (this.binaryUrl) { URL.revokeObjectURL(this.binaryUrl); this.binaryUrl = null; }
       if (!path || !content) { this.binaryHost.append(h('p', { class: 'muted' }, 'No file open')); return; }
       const ext = path.split('.').pop()!.toLowerCase();
       const mime = ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', webp: 'image/webp', pdf: 'application/pdf' } as Record<string, string>)[ext];
       if (mime?.startsWith('image/')) {
-        const url = URL.createObjectURL(new Blob([content as BlobPart], { type: mime }));
+        const url = this.binaryUrl = URL.createObjectURL(new Blob([content as BlobPart], { type: mime }));
         this.binaryHost.append(h('img', { src: url, alt: path }));
       } else if (mime === 'application/pdf') {
-        const url = URL.createObjectURL(new Blob([content as BlobPart], { type: mime }));
+        const url = this.binaryUrl = URL.createObjectURL(new Blob([content as BlobPart], { type: mime }));
         this.binaryHost.append(h('iframe', { src: url, style: 'width:100%;height:100%;border:0' }));
       }
       this.binaryHost.append(h('div', { class: 'muted' }, `${path} — ${((content as Uint8Array).byteLength / 1024).toFixed(1)} KB (binary file)`),
@@ -580,6 +609,7 @@ export class App {
     if (how === 'accept') this.editor.acceptChanges(ids); else this.editor.rejectChanges(ids);
   }
   private imageUrls = new Map<string, { data: FileContent; url: string }>();
+  private binaryUrl: string | null = null;
   private fileUrl(path: string): string | null {
     const p = path.replace(/^\.\//, '');
     const data = this.files.get(p);
@@ -706,6 +736,7 @@ export class App {
     app.replaceChildren(top, ws);
     this.root = ws;
 
+    this.editor?.destroy();
     this.editor = new Editor(this.editorHost, {
       labels: () => T.labels(this.fileRecord()),
       citeKeys: () => T.citeKeys(this.fileRecord()),

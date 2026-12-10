@@ -3,6 +3,7 @@
 // bibliography) is translated here. Commands with no Typst equivalent are dropped
 // (their text is kept) and listed in a comment at the top, so nothing is lost silently.
 import { tex2typst, symbolMap } from 'tex2typst';
+import { texToUnicode } from './texttools';
 
 // Commands tex2typst understands structurally (in addition to its symbol table).
 const MATH_STRUCT = new Set(('frac dfrac tfrac sqrt left right big Big bigg Bigg bigl bigr Bigl Bigr middle mathrm mathbf mathit mathsf mathtt mathcal mathbb ' +
@@ -35,11 +36,12 @@ function group(s: string, i: number): [string, number] {
 
 /** Replace \cmd[opt]{arg} everywhere. */
 function replaceCmd(s: string, names: string[], fn: (arg: string, opt?: string) => string): string {
-  const re = new RegExp(`\\\\(${names.join('|')})\\*?\\s*(\\[[^\\]]*\\])?\\s*\\{`, 'g');
+  const re = new RegExp(`\\\\(${names.join('|')})\\*?\\s*((?:\\[[^\\]]*\\]\\s*)*)\\{`, 'g');
   let out = '', last = 0, m: RegExpExecArray | null;
   while ((m = re.exec(s))) {
     const [arg, end] = group(s, m.index + m[0].length - 1);
-    out += s.slice(last, m.index) + fn(arg, m[2]?.slice(1, -1));
+    const opts = [...(m[2] || '').matchAll(/\[([^\]]*)\]/g)].map((o) => o[1]);
+    out += s.slice(last, m.index) + fn(arg, opts.length ? opts[opts.length - 1] : undefined);
     last = end; re.lastIndex = end;
   }
   return out + s.slice(last);
@@ -73,11 +75,12 @@ const MATH_ENVS = 'equation|equation\\*|align|align\\*|gather|gather\\*|multline
 const CODE_ENVS = 'lstlisting|verbatim|minted|Verbatim';
 const ENV_ARGS: Record<string, number> = { minipage: 1, multicols: 1, adjustwidth: 2, wrapfigure: 2, tabularx: 2 };
 const LEVEL: Record<string, number> = { part: 1, chapter: 1, section: 1, subsection: 2, subsubsection: 3, paragraph: 4, subparagraph: 5 };
-const TABULAR = /\\begin\{(tabular\*?|tabularx)\}\s*(?:\{[^}]*\}\s*)?\{((?:[^{}]|\{[^{}]*\})*)\}([\s\S]*?)\\end\{\1\}/;
+const TABULAR = /\\begin\{(tabular\*?|tabularx)\}\s*(?:\[[^\]]*\]\s*)?(?:(?<=(?:tabular\*|tabularx)\}\s*(?:\[[^\]]*\]\s*)?)\{[^{}]*\}\s*)?(?:\[[^\]]*\]\s*)?\{((?:[^{}]|\{[^{}]*\})*)\}([\s\S]*?)\\end\{\1\}/;
 
 interface Ctx { files: string[]; bib: string[]; hasChapters: boolean; alias: Map<string, string>; dropped: Set<string>; defined: Set<string>; usesThm: boolean }
 
 function tableToTypst(spec: string, body: string): string {
+  spec = spec.replace(/\*\{(\d+)\}\{((?:[^{}]|\{[^{}]*\})*)\}/g, (_m, n: string, x: string) => x.repeat(Math.min(+n, 50)));
   const cols = (spec.replace(/\{[^}]*\}/g, '').match(/[lcrpXmbSL]/g) || []).length || 1;
   const rows = body.replace(/\\(hline|toprule|midrule|bottomrule|cline\{[^}]*\}|cmidrule(\([^)]*\))?\{[^}]*\})/g, '').split(/\u0002/).map((r) => r.trim()).filter(Boolean);
   const cells = rows.flatMap((r) => r.split(/(?<!\\)&/).map((c) => {
@@ -85,6 +88,33 @@ function tableToTypst(spec: string, body: string): string {
     return mc ? `table.cell(colspan: ${mc[1]})[${mc[2]}]` : `[${c.trim()}]`;
   }));
   return `table(\n    columns: ${cols},\n    stroke: none,\n    table.hline(),\n    ${cells.join(', ')},\n    table.hline(),\n  )`;
+}
+
+/** A key Typst's <label> syntax accepts (letters, digits, _ : . -). */
+function typKey(k: string) { return k.replace(/[^\w:.-]/g, '-'); }
+
+/** Text for a Typst string argument: drop the escape markers added for markup. */
+function plainArg(a: string) { return a.replace(/\u0004/g, '').replace(/\u0006/g, '#').replace(/\u0005/g, '%'); }
+
+/** Square brackets that are text ("the interval [0, 1)"), not LaTeX optional arguments, escaped for Typst. */
+function escapeTextBrackets(s: string): string {
+  let out = '';
+  const stack: boolean[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '[') {
+      // An optional argument follows a command name, a closing brace/bracket or a row break.
+      let j = i - 1;
+      while (j >= 0 && /[a-zA-Z*]/.test(s[j])) j--;
+      const opt = (j >= 0 && s[j] === '\\' && j < i - 1) || /[}\]\u0002]/.test(s[i - 1] || '');
+      stack.push(!opt);
+      out += opt ? ch : '\u0004[';
+    } else if (ch === ']') {
+      const esc = stack.length ? stack.pop()! : true;
+      out += esc ? '\u0004]' : ch;
+    } else out += ch;
+  }
+  return out;
 }
 
 function convert(input: string, ctx: Ctx): string {
@@ -98,6 +128,13 @@ function convert(input: string, ctx: Ctx): string {
     return '\n' + keep('```' + lang.toLowerCase() + '\n' + code.replace(/\s+$/, '') + '\n```') + '\n';
   });
   s = s.replace(/\\(?:lstinline|verb)\*?([^a-zA-Z\s{])([^]*?)\1/g, (_m, _d, code: string) => keep('`' + code + '`'));
+  // A % in a link is part of the address, not a comment.
+  s = s.replace(/\\(url|href)\s*\{([^}]*)\}/g, (_m, c: string, u: string) => `\\${c}{${u.replace(/%/g, '\u0005')}}`);
+  // Comments go before maths is picked out, so a $ in a comment can't pair with a real one.
+  s = s.replace(/(^|[^\\])((?:\\\\)*)%(.*)$/gm, (_m, a: string, b: string, c: string) => `${a}${b}${c.trim() ? keep(`// ${c.trim()}`) : ''}`);
+  // Accented letters (Caf\'e, na\"{\i}ve) as Unicode; keys and labels Typst can read.
+  s = texToUnicode(s);
+  s = s.replace(/\\(label|ref|eqref|autoref|cref|Cref|pageref)\s*\{([^}]*)\}/g, (_m, c: string, k: string) => `\\${c}{${k.split(',').map((x) => typKey(x.trim())).join(',')}}`);
   s = s.replace(new RegExp(`\\\\begin\\{(${MATH_ENVS})\\}([\\s\\S]*?)\\\\end\\{\\1\\}`, 'g'), (_m, _env, body: string) => {
     const labs = [...body.matchAll(/\\label\{([^}]+)\}/g)].map((m) => m[1]);
     for (const l of labs.slice(1)) ctx.alias.set(l, labs[0]);
@@ -109,12 +146,13 @@ function convert(input: string, ctx: Ctx): string {
   s = s.replace(/\\\(([\s\S]*?)\\\)/g, (_m, b: string) => keep(`$${mathToTypst(b)}$`));
   s = s.replace(/(?<!\\)\$([^$]+?)(?<!\\)\$/g, (_m, b: string) => keep(`$${mathToTypst(b)}$`));
 
-  // 2. Comments, then characters that are markup in Typst but text in LaTeX.
-  s = s.replace(/(^|[^\\])%(.*)$/gm, (_m, a: string, c: string) => `${a}${c.trim() ? keep(`// ${c.trim()}`) : ''}`);
+  // 2. Characters that are markup in Typst but text in LaTeX (comments are already gone).
+  s = s.replace(/(?<!\\)\\ /g, ' ').replace(/\\#/g, '\u0006');
   // (placeholders now, real Typst escapes at the end, so LaTeX syntax like @{} still parses)
   s = s.replace(/(?<!\\[a-zA-Z]+)\*/g, '\u0004*').replace(/[#@<>`]/g, (c) => `\u0004${c}`).replace(/^(\s*)([=+-]|\/)(?=\s)/gm, '$1\u0004$2');
   // Row/line breaks: \u0002 marks them (tables split on it; elsewhere it becomes a Typst line break).
   s = s.replace(/\\\\(\[[^\]]*\])?\s*/g, '\u0002').replace(/\\newline\b\s*/g, '\u0002');
+  s = escapeTextBrackets(s);
 
   // 3. Layout-only commands: drop spacing; keep only the content of boxes and colours.
   s = s.replace(/\\(vspace|hspace)\*?\s*\{[^}]*\}/g, '');
@@ -195,14 +233,14 @@ function convert(input: string, ctx: Ctx): string {
   // 6. Inline formatting, links, notes, citations and references.
   s = replaceCmd(s, ['textbf'], (a) => `#strong[${a}]`);
   s = replaceCmd(s, ['textit', 'emph', 'textsl'], (a) => `#emph[${a}]`);
-  s = replaceCmd(s, ['texttt'], (a) => `#raw("${a.replace(/\\(.)/g, '$1').replace(/"/g, '\\"')}")`);
+  s = replaceCmd(s, ['texttt'], (a) => `#raw("${plainArg(a).replace(/\\(.)/g, '$1').replace(/"/g, '\\"')}")`);
   s = replaceCmd(s, ['underline'], (a) => `#underline[${a}]`);
   s = replaceCmd(s, ['textsc'], (a) => `#smallcaps[${a}]`);
-  s = replaceCmd(s, ['url'], (a) => `#link("${a.replace(/\\/g, '')}")`);
-  s = s.replace(/\\href\s*\{([^}]*)\}\s*\{([^}]*)\}/g, (_m, u: string, t: string) => `#link("${u.replace(/\\/g, '')}")[${t}]`);
+  s = replaceCmd(s, ['url'], (a) => `#link("${plainArg(a).replace(/\\/g, '').replace(/"/g, '%22')}")`);
+  s = s.replace(/\\href\s*\{([^}]*)\}\s*\{([^}]*)\}/g, (_m, u: string, t: string) => `#link("${plainArg(u).replace(/\\/g, '').replace(/"/g, '%22')}")[${t}]`);
   s = replaceCmd(s, ['footnote', 'thanks'], (a) => `#footnote[${a}]`);
   s = replaceCmd(s, ['cite', 'citep', 'citet', 'parencite', 'textcite', 'autocite', 'citeauthor', 'citeyear'], (a, opt) =>
-    a.split(',').map((k) => `#cite(<${k.trim()}>${opt ? `, supplement: [${opt}]` : ''})`).join(''));
+    a.split(',').map((k) => k.trim()).filter(Boolean).map((k) => `#cite(${/^[\w:.-]+$/.test(k) ? `<${k}>` : `label("${k.replace(/"/g, '\\"')}")`}${opt ? `, supplement: [${opt}]` : ''})`).join(''));
   // A remaining \label is kept only right after a heading (Typst can reference headings); others are dropped.
   { const re = /\\label\s*\{([^}]+)\}/g; let out = '', last = 0, m: RegExpExecArray | null;
     while ((m = re.exec(s))) {
@@ -238,7 +276,7 @@ function convert(input: string, ctx: Ctx): string {
     s = s.replace(/\\([a-zA-Z]+)\*?((?:\s*\[[^\]]*\])*)((?:\{[^{}]*\})*)/g, (_m, c: string, _o, args: string) => { ctx.dropped.add(`\\${c}`); return args.replace(/[{}]/g, ''); });
   }
   s = s.replace(/(?<!\\)[{}]/g, ''); // bare TeX grouping braces would be code blocks in Typst
-  s = s.replace(/\u0002/g, ' \\\n').replace(/\u0004/g, '\\');
+  s = s.replace(/\u0002/g, ' \\\n').replace(/\u0006/g, '\\#').replace(/\u0004/g, '\\').replace(/\u0005/g, '%');
   for (let k = 0; k < 3; k++) s = s.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => kept[+i]);
   return s;
 }

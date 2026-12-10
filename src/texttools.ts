@@ -5,6 +5,44 @@ export interface OutlineItem { level: number; title: string; file: string; line:
 
 const LEVELS: Record<string, number> = { part: 0, chapter: 1, section: 2, subsection: 3, subsubsection: 4, paragraph: 5, frametitle: 6 };
 
+/** LaTeX comments replaced by spaces (same length, so offsets stay valid). A % after an even run of backslashes starts a comment. */
+export function blankTexComments(s: string): string {
+  return s.replace(/(^|[^\\])((?:\\\\)*)%.*$/gm, (m, a: string, b: string) => a + b + ' '.repeat(m.length - a.length - b.length));
+}
+
+/** Environments whose contents LaTeX doesn't read as commands. */
+const VERBATIM_ENV = /\\(begin|end)\{(verbatim|Verbatim|lstlisting|minted|comment|filecontents)\*?\}/;
+
+/** BibTeX fields in order, as written (values keep their braces or quotes). Braces, quotes, escapes and # joins are respected. */
+export function bibFields(body: string): [string, string][] {
+  const out: [string, string][] = [];
+  let i = 0;
+  while (i < body.length) {
+    const f = /^[\s,]*([A-Za-z][\w:.+-]*)\s*=\s*/.exec(body.slice(i));
+    if (!f) break;
+    i += f[0].length;
+    const start = i;
+    for (;;) {
+      if (body[i] === '{') {
+        for (let d = 0; i < body.length; i++) { const ch = body[i]; if (ch === '\\') { i++; continue; } if (ch === '{') d++; else if (ch === '}' && --d === 0) { i++; break; } }
+      } else if (body[i] === '"') {
+        i++;
+        for (let d = 0; i < body.length; i++) { const ch = body[i]; if (ch === '\\') { i++; continue; } if (ch === '{') d++; else if (ch === '}') d--; else if (ch === '"' && d <= 0) { i++; break; } }
+      } else i += /^[^,#}\s]*/.exec(body.slice(i))![0].length;
+      const join = /^\s*#\s*/.exec(body.slice(i));
+      if (join) i += join[0].length; else break;
+    }
+    out.push([f[1].toLowerCase(), body.slice(start, Math.min(i, body.length)).trim()]);
+    if (i === start) i++;
+  }
+  return out;
+}
+
+/** A field value without its outer braces or quotes (and # joins). */
+export function bibValue(v: string): string {
+  return v.split(/\s*#\s*(?=["{\w])/).map((part) => part.replace(/^\{([\s\S]*)\}$/, '$1').replace(/^"([\s\S]*)"$/, '$1')).join('');
+}
+
 /** Outline following \input/\include from the main file (falls back to all .tex files). */
 export function outline(files: Record<string, FileContent>, mainFile: string): OutlineItem[] {
   const out: OutlineItem[] = [];
@@ -21,7 +59,8 @@ export function outline(files: Record<string, FileContent>, mainFile: string): O
       // Typst: "= Heading" (level = number of =), and #include "file.typ".
       let raw = false;
       lines.forEach((l, i) => {
-        if (/^\s*```/.test(l)) raw = !raw;
+        if (((l.match(/```/g) || []).length) % 2) raw = !raw;
+        else if (/^\s*```.*```/.test(l)) return;
         if (raw) return;
         const hd = /^\s*(=+)\s+(.+?)\s*(<[^>]+>)?\s*$/.exec(l);
         if (hd) out.push({ level: Math.min(hd[1].length + 1, 5), title: hd[2].replace(/[*_`]/g, ''), file, line: i + 1 });
@@ -30,8 +69,12 @@ export function outline(files: Record<string, FileContent>, mainFile: string): O
       });
       return;
     }
+    let verb = '';
     lines.forEach((raw, i) => {
-      const line = raw.replace(/(^|[^\\])%.*$/, '$1');
+      const v = VERBATIM_ENV.exec(raw);
+      if (verb) { if (v && v[1] === 'end' && v[2] === verb) verb = ''; return; }
+      if (v && v[1] === 'begin' && !new RegExp(`\\\\end\\{${v[2]}`).test(raw)) { verb = v[2]; return; }
+      const line = blankTexComments(raw);
       const sec = /\\(part|chapter|section|subsection|subsubsection|paragraph|frametitle)\*?\s*(?:\[[^\]]*\])?\s*\{((?:[^{}]|\{[^{}]*\})*)\}/.exec(line);
       if (sec) out.push({ level: LEVELS[sec[1]], title: sec[2].replace(/\\[a-zA-Z]+\s*/g, '').replace(/[{}]/g, ''), file, line: i + 1 });
       const inc = /\\(?:input|include|subfile)\{([^}]+)\}/g;
@@ -48,7 +91,7 @@ export function labels(files: Record<string, FileContent>): string[] {
   const s = new Set<string>();
   for (const [p, c] of Object.entries(files)) {
     if (typeof c !== 'string') continue;
-    if (p.endsWith('.tex')) for (const m of c.matchAll(/\\label\{([^}]+)\}/g)) s.add(m[1]);
+    if (p.endsWith('.tex')) for (const m of blankTexComments(c).matchAll(/\\label\{([^}]+)\}/g)) s.add(m[1]);
     if (p.endsWith('.typ')) for (const m of c.matchAll(/(?<![<\w])<([\w:.-]+)>(?!>)/g)) s.add(m[1]);
   }
   return [...s].sort();
@@ -59,12 +102,7 @@ export function citeKeys(files: Record<string, FileContent>): { key: string; inf
   for (const [p, c] of Object.entries(files)) {
     if (typeof c !== 'string') continue;
     if (p.endsWith('.bib')) {
-      for (const m of c.matchAll(/@(\w+)\s*\{\s*([^,\s]+)\s*,([\s\S]*?)(?=\n@|$)/g)) {
-        if (/^(comment|string|preamble)$/i.test(m[1])) continue;
-        const title = /title\s*=\s*[{"]([^\n]*?)[}"]\s*,?\s*$/im.exec(m[3])?.[1];
-        const author = /author\s*=\s*[{"]([^\n]*?)[}"]\s*,?\s*$/im.exec(m[3])?.[1];
-        out.push({ key: m[2], info: [title, author].filter(Boolean).join(' — ') || m[1] });
-      }
+      for (const e of bibEntries({ [p]: c })) out.push({ key: e.key, info: [e.title, e.names.join(', ')].filter(Boolean).join(' — ') || e.type });
     } else if (p.endsWith('.tex')) {
       for (const m of c.matchAll(/\\bibitem(?:\[[^\]]*\])?\{([^}]+)\}/g)) out.push({ key: m[1] });
     }
@@ -101,15 +139,8 @@ export function bibEntries(files: Record<string, FileContent>): BibEntry[] {
     if (typeof c !== 'string' || !p.endsWith('.bib')) continue;
     for (const m of c.matchAll(/@(\w+)\s*\{\s*([^,\s]+)\s*,([\s\S]*?)(?=\n\s*@|$)/g)) {
       if (/^(comment|string|preamble)$/i.test(m[1])) continue;
-      const field = (name: string) => {
-        const f = new RegExp(`(?:^|[,\\s])${name}\\s*=\\s*`, 'i').exec(m[3]);
-        if (!f) return '';
-        let i = f.index + f[0].length;
-        const open = m[3][i];
-        if (open === '{') { let d = 0, j = i; for (; j < m[3].length; j++) { if (m[3][j] === '{') d++; else if (m[3][j] === '}' && --d === 0) break; } return plainField(m[3].slice(i + 1, j)); }
-        if (open === '"') { const j = m[3].indexOf('"', i + 1); return plainField(m[3].slice(i + 1, j)); }
-        return plainField(/^[^,\n]*/.exec(m[3].slice(i))![0]);
-      };
+      const fields = bibFields(m[3]);
+      const field = (name: string) => { const f = fields.find(([n]) => n === name); return f ? plainField(bibValue(f[1])) : ''; };
       const author = field('author');
       const names = author.split(/\s+and\s+/i).map((a) => (a.includes(',') ? a.split(',')[0] : a.split(' ').pop() || '').trim()).filter(Boolean);
       out.push({ key: m[2], type: m[1].toLowerCase(), title: field('title'), year: field('year') || field('date').slice(0, 4),
@@ -140,8 +171,9 @@ export interface LabelInfo { label: string; kind: 'figure' | 'table' | 'equation
 /** \label{...}s with what they label: the figure/table caption, the section title or the equation. */
 export function labelInfo(files: Record<string, FileContent>): LabelInfo[] {
   const out: LabelInfo[] = [];
-  for (const [p, c] of Object.entries(files)) {
-    if (typeof c !== 'string' || !p.endsWith('.tex')) continue;
+  for (const [p, raw] of Object.entries(files)) {
+    if (typeof raw !== 'string' || !p.endsWith('.tex')) continue;
+    const c = blankTexComments(raw);
     for (const m of c.matchAll(/\\label\{([^}]+)\}/g)) {
       const back = c.slice(Math.max(0, m.index! - 1500), m.index!);
       const env = [...back.matchAll(/\\(begin|end)\{(figure|table|equation|align|gather|multline|eqnarray|subfigure|wrapfigure)\*?\}/g)];
@@ -152,13 +184,16 @@ export function labelInfo(files: Record<string, FileContent>): LabelInfo[] {
       const sec = /\\(chapter|section|subsection|subsubsection|paragraph)\*?\{([^\n]*)\}\s*$/.exec(back);
       const kind: LabelInfo['kind'] = /figure/.test(open) ? 'figure' : open === 'table' ? 'table' : open ? 'equation' : sec ? 'section'
         : /^fig/.test(m[1]) ? 'figure' : /^tab/.test(m[1]) ? 'table' : /^eq/.test(m[1]) ? 'equation' : /^(sec|ch)/.test(m[1]) ? 'section' : 'other';
-      const text = kind === 'section' && sec ? sec[2] : (kind === 'figure' || kind === 'table') && cap ? cap[1]! : kind === 'equation' ? back.split(/\\begin\{[a-z]+\*?\}/).pop()!.trim().slice(-80) : '';
+      // The innermost display-maths environment still open at the label (not a pmatrix or cases inside it).
+      const stack: RegExpMatchArray[] = [];
+      for (const e of back.matchAll(/\\(begin|end)\{((?:equation|align|flalign|alignat|gather|multline|eqnarray)\*?)\}/g)) { if (e[1] === 'begin') stack.push(e); else stack.pop(); }
+      const b = stack.pop();
+      const text = kind === 'section' && sec ? sec[2] : (kind === 'figure' || kind === 'table') && cap ? cap[1]! : kind === 'equation' ? (b ? back.slice(b.index! + b[0].length) : back.split(/\\begin\{[a-z]+\*?\}/).pop()!).trim().slice(-80) : '';
       let tex: string | undefined, envName: string | undefined;
       if (kind === 'equation' && open) {
-        const b = [...back.matchAll(/\\begin\{([a-z]+\*?)\}/g)].pop();
         if (b) {
-          const start = m.index! - back.length + b.index! + b[0].length, end = c.indexOf(`\\end{${b[1]}}`, m.index!);
-          if (end > 0) { tex = c.slice(start, end); envName = b[1]; }
+          const start = m.index! - back.length + b.index! + b[0].length, end = c.indexOf(`\\end{${b[2]}}`, m.index!);
+          if (end > 0) { tex = c.slice(start, end); envName = b[2]; }
         }
       }
       out.push({ label: m[1], kind, text: plainField(text).slice(0, 120), file: p, tex, env: envName, at: m.index });
@@ -256,7 +291,7 @@ export function wordCount(src: string) {
   if (b >= 0) body = body.slice(b + 16);
   const e = body.indexOf('\\end{document}');
   if (e >= 0) body = body.slice(0, e);
-  body = body.replace(/(^|[^\\])%.*$/gm, '$1');
+  body = blankTexComments(body).replace(/\\\$/g, ' ');
   const mathCount = (body.match(/\$\$[\s\S]*?\$\$|\$[^$]+\$|\\\[[\s\S]*?\\\]|\\begin\{(equation|align|gather|multline)\*?\}[\s\S]*?\\end\{\1\*?\}/g) || []).length;
   body = body.replace(/\$\$[\s\S]*?\$\$|\$[^$]+\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)/g, ' ')
     .replace(/\\begin\{(equation|align|gather|multline|figure|table|tikzpicture|verbatim|lstlisting)\*?\}[\s\S]*?\\end\{\1\*?\}/g, ' ');

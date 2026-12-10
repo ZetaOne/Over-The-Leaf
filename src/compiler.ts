@@ -56,6 +56,14 @@ function autoLevel(): Level {
 const FONT_MISSING_RE = /Font \\?\S+ .*not loadable|Metric \(TFM\) file not found/i;
 const MISSING_RE = /(File `[^']+' not found|cannot open (?:encoding )?file|Font \\?\S+ .*not loadable|Metric \(TFM\) file not found|could not find|I can't find file|not found in the database|kpathsea: Running mktex)/i;
 
+/** Whether a failed run is worth retrying with a bigger TeX Live bundle: not when only the project's own files
+ *  (a mistyped \\input, a missing image or .bib) are missing. */
+function wantsBiggerBundle(log: string): boolean {
+  if (!MISSING_RE.test(log)) return false;
+  const names = [...log.matchAll(/(?:File `|I can't find file `)([^']+)'/g)].map((m) => m[1]);
+  return !(names.length && names.every((n) => /\.(tex|png|jpe?g|pdf|eps|svg|gif|bib|csv|dat|txt|tikz|pgf)$/i.test(n)));
+}
+
 export function engineReady() {
   return !!runner?.isInitialized();
 }
@@ -231,7 +239,7 @@ async function doCompile(req: CompileRequest, onStatus: Status): Promise<Compile
     let level: Level = auto ? autoLevel() : (settings.get().texPackages as Level);
     let r = await go(auto ? level : null);
     // Without --halt-on-error a missing font still yields a PDF (with blank text), so look at the log, not just the PDF.
-    while (auto && (r.pdf?.byteLength ? FONT_MISSING_RE : MISSING_RE).test(texLog(r)) && level !== 'extra') {
+    while (auto && (r.pdf?.byteLength ? FONT_MISSING_RE.test(texLog(r)) : wantsBiggerBundle(texLog(r))) && level !== 'extra') {
       level = LEVELS[LEVELS.indexOf(level) + 1];
       localStorage.setItem(LEVEL_KEY, level);
       onStatus(`Document needs more of TeX Live — fetching the “${level}” bundle (one-time download)…`);
@@ -299,6 +307,7 @@ async function doCompile(req: CompileRequest, onStatus: Status): Promise<Compile
   const mainLog = texLogs.length ? texLogs[texLogs.length - 1].log : res.log;
   const fullLog = mainLog || res.log || '';
   const diagnostics = parseLog(fullLog, req.mainFile);
+  for (const l of res.logs || []) if (/^(bibtex|biber)/.test(l.cmd)) diagnostics.push(...parseBibLog(`${l.log || ''}\n${l.stdout || ''}`));
   if (mintedShim) diagnostics.push({ severity: 'info', message: 'minted needs Python (shell escape), which the browser cannot run; its code blocks are typeset with listings instead.', context: 'Highlighting is simpler than Pygments. Add your own minted.sty to the project to override.' });
   const seenSub = new Set<string>();
   for (const s of fontSubs) if (!seenSub.has(s.from)) {
@@ -327,24 +336,65 @@ function texLog(r: CompileResult) {
   return tex || r.log || '';
 }
 
+/** BibTeX / Biber problems: database syntax errors, missing entries, missing fields. */
+export function parseBibLog(log: string): Diagnostic[] {
+  const out: Diagnostic[] = [];
+  const lines = log.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    const at = /---line (\d+) of file (\S+)/.exec(l) || /---line (\d+) of file (\S+)/.exec(lines[i + 1] || '') || /---line (\d+) of file (\S+)/.exec(lines[i + 2] || '');
+    if (/^I was expecting|^I'm skipping whatever remains|^Illegal, another \\bib|^You're missing a field name|^I couldn't open/.test(l)) {
+      out.push({ severity: 'error', file: at ? at[2].replace(/^\.\//, '') : undefined, line: at ? +at[1] : undefined, message: `BibTeX: ${l.replace(/---line \d+ of file \S+/, '').trim()}` });
+    } else if (/^Warning--/.test(l)) {
+      out.push({ severity: 'warning', message: `BibTeX: ${l.replace(/^Warning--/, '').trim()}` });
+    } else {
+      const b = /^(?:\[\d+\] )?\S*:?(ERROR|WARN) - (.*)$/.exec(l);
+      if (b) {
+        const loc = /([^\s'"/]+\.bib)[^\s,]*,? .*?line (\d+)/.exec(b[2]);
+        out.push({ severity: b[1] === 'ERROR' ? 'error' : 'warning', file: loc?.[1], line: loc ? +loc[2] : undefined, message: `Biber: ${b[2].trim()}` });
+      }
+    }
+  }
+  return out;
+}
+
 /** A pragmatic TeX log parser: tracks the open-file stack via parentheses and extracts errors, warnings and bad boxes. */
 export function parseLog(log: string, mainFile: string): Diagnostic[] {
   const out: Diagnostic[] = [];
-  // TeX hard-wraps log lines at 79 chars; unwrap the obvious cases.
-  const lines = log.split(/\r?\n/);
+  // TeX hard-wraps log lines at 79 chars; join a file name that was cut in two.
+  const lines: string[] = [];
+  for (const l of log.split(/\r?\n/)) {
+    const prev = lines[lines.length - 1];
+    if (prev !== undefined && prev.length >= 79 && /\((?:\.\/|\/)[^\s(){}]*$/.test(prev) && !/\.(tex|sty|cls|bbl|aux|ltx|def|cfg|clo|fd|bib|toc|lof|lot|out)$/.test(prev)) lines[lines.length - 1] = prev + l;
+    else lines.push(l);
+  }
+  // busytex runs TeX in the main file's folder, so "./ch/one.tex" is relative to it.
+  const mainDir = mainFile.includes('/') ? mainFile.slice(0, mainFile.lastIndexOf('/') + 1) : '';
+  let skipParens = 0;
   const stack: string[] = [];
   const currentFile = () => {
     for (let i = stack.length - 1; i >= 0; i--) if (stack[i]) return normalize(stack[i]);
     return mainFile;
   };
-  const normalize = (f: string) => f.replace(/^\.\//, '').replace(/^\/[^ ]*?\/project\//, '');
+  const normalize = (f: string) => {
+    if (/^\/[^ ]*?\/project\//.test(f)) return f.replace(/^\/[^ ]*?\/project\//, '');
+    const parts: string[] = [];
+    for (const seg of (mainDir + f.replace(/^\.\//, '')).split('/')) { if (seg === '..') parts.pop(); else if (seg && seg !== '.') parts.push(seg); }
+    return parts.join('/');
+  };
   const fileRe = /\(((?:\.\/|\/)?[^\s(){}]+\.(?:tex|sty|cls|bbl|aux|ltx|def|cfg|clo|fd|bib|toc|lof|lot|out))/g;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
 
+    // Typeset text in bad-box reports and source lines shown after "l.N" can hold stray brackets: don't count them.
+    if (/^(Overfull|Underfull) \\[hv]box/.test(line)) skipParens = -1;
+    else if (skipParens === -1 && !line.trim()) skipParens = 0;
+    else if (/^l\.\d+/.test(line)) skipParens = 2;
+    const countParens = skipParens === 0 || (skipParens === -1 && /^(Overfull|Underfull)/.test(line));
+    if (skipParens > 0) skipParens--;
     // Track file stack: '(' + filename opens, ')' closes.
-    let j = 0;
+    let j = countParens ? 0 : line.length;
     while (j < line.length) {
       const ch = line[j];
       if (ch === '(') {
@@ -378,7 +428,7 @@ export function parseLog(log: string, mainFile: string): Diagnostic[] {
       if (/==> Fatal error occurred|^Emergency stop/.test(message.trim()) && (out.some((d) => d.severity === 'error') || i > 0)) {
         if (out.some((d) => d.severity === 'error')) continue;
       }
-      if (/^(Undefined control sequence|LaTeX Error)/.test(message) && ctx[0] && !ctx[0].startsWith('l.')) {
+      if (/^(Undefined control sequence|LaTeX Error)/.test(message) && ctx[0] && !ctx[0].startsWith('l.') && !/^(See the |Type {2}H|You're in trouble)/.test(ctx[0].trim())) {
         message += ' ' + ctx[0].trim().slice(0, 80);
       }
       out.push({ severity: 'error', file: currentFile(), line: lineNo, message, context: ctx.join('\n') });

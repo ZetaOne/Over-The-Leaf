@@ -391,7 +391,11 @@ document.addEventListener('keydown', (e) => {
   else if (mod && e.shiftKey && (e.code === 'Slash' || e.key === '?')) { e.preventDefault(); app.coach.toggle(); }
   else if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'e') { e.preventDefault(); app.setVisual(!settings.get().visualMode); }
 });
-window.addEventListener('beforeunload', () => { (app as unknown as { flushSaves: { flush(): void } }).flushSaves?.flush(); });
+window.addEventListener('beforeunload', () => {
+  const a = app as unknown as { flushSaves?: { flush(): void }; flushTrack?: { flush(): void } };
+  a.flushTrack?.flush(); // suggestions first: they are saved through the same queue as the text
+  a.flushSaves?.flush();
+});
 
 // ================= Agent API =================
 async function target(projectId?: string) {
@@ -426,8 +430,11 @@ const api: AgentApi = {
     return { id: p.id, name: p.name, mainFile: p.mainFile };
   },
   async openProject({ projectId }) {
-    location.hash = `#/project/${projectId}`;
-    await app.openProject(projectId);
+    // Opening goes through the router (one place), so the project is never opened twice at once.
+    if (location.hash !== `#/project/${projectId}`) location.hash = `#/project/${projectId}`;
+    else if (app.project?.id !== projectId) await app.openProject(projectId);
+    for (let i = 0; i < 100 && app.project?.id !== projectId; i++) await new Promise((r) => setTimeout(r, 50));
+    if (app.project?.id !== projectId) throw new Error(`Could not open project ${projectId}`);
     return { opened: app.project?.name };
   },
   async currentProject() {

@@ -219,8 +219,13 @@ export class Editor {
 
   constructor(parent: HTMLElement, private sources: CompletionSources) {
     this.view = new EditorView({ parent, state: EditorState.create({ doc: '', extensions: this.extensions(false) }) });
-    settings.on((_s, changed) => this.applySettings(changed));
+    this.offSettings = settings.on((_s, changed) => this.applySettings(changed));
   }
+
+  private offSettings: () => void;
+
+  /** Leaving the project: let go of the view and the settings listener. */
+  destroy() { this.offSettings?.(); this.view.destroy(); }
 
   private extensions(readOnly: boolean, collab?: Extension): Extension[] {
     const s = settings.get();

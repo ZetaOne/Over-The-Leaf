@@ -192,7 +192,7 @@ ${MODEL}
 \section*{Results}
 ${RESULTS('fig1')}
 
-\begin{figure}[h]
+\begin{figure}[htbp]
 \centering
 ${FIG('0.7\\linewidth')}
 \caption{{\bf Damped E--I oscillations.} Excitatory (solid) and inhibitory (dashed) rates relax to the fixed point through a spiral.}
@@ -216,7 +216,7 @@ We thank our colleagues for discussions.
   }),
 
   'eLife-style research article': t('Large sans title, eLife digest, margin metadata column, author-year citations. Modelled on eLife.', {
-    'main.tex': String.raw`\documentclass[9pt]{article}
+    'main.tex': String.raw`\documentclass[10pt]{article}
 \usepackage[a4paper,left=6.2cm,right=1.6cm,top=2cm,bottom=2.2cm,marginparwidth=4.2cm,marginparsep=0.6cm,reversemarginpar]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage[scaled]{helvet}
@@ -256,7 +256,7 @@ ${MODEL}
 \subsection{Approach to the bifurcation}
 ${RESULTS('fig:dyn')}
 
-\begin{figure}[h]
+\begin{figure}[htbp]
 \centering
 ${FIG('0.8\\linewidth')}
 \caption{\textbf{Damped oscillations near the Hopf point.} Solid, excitatory rate; dashed, inhibitory rate.}
@@ -326,7 +326,7 @@ ${DISCUSSION}
 ${MODEL}
 \subsection{Dynamics near criticality}
 ${RESULTS('fig1')}
-\begin{figure}[h]\centering ${FIG('0.6\\linewidth')}
+\begin{figure}[htbp]\centering ${FIG('0.6\\linewidth')}
 \caption{\textbf{Damped E--I oscillations.} (A) Excitatory and inhibitory rates.}\label{fig1}\end{figure}
 
 \section{Discussion}
@@ -334,7 +334,7 @@ ${DISCUSSION}
 \subsection{Limitations of the study}
 State the main limitations here.
 
-\section{STAR$\star$Methods}
+\section{\texorpdfstring{STAR$\star$Methods}{STAR Methods}}
 \subsection{Key resources table}
 \noindent\begin{tabularx}{\linewidth}{@{}Xll@{}}
 \toprule
@@ -408,7 +408,7 @@ ${DISCUSSION}
   }),
 
   'PNAS-style research article': t('Two columns, Significance box, colored drop-in section rules, numbered references. Modelled on PNAS.', {
-    'main.tex': String.raw`\documentclass[9pt,twocolumn]{article}
+    'main.tex': String.raw`\documentclass[10pt,twocolumn]{article}
 \usepackage[letterpaper,top=0.75in,bottom=0.8in,left=0.65in,right=0.65in,columnsep=0.25in]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage[scaled]{helvet}
@@ -579,7 +579,7 @@ ${DISCUSSION}
 ${MODEL}
 \section{Results}
 ${RESULTS('fig1')}
-\begin{figure}[h]\centering ${FIG('0.6\\linewidth')}\caption{Damped E--I oscillations.}\label{fig1}\end{figure}
+\begin{figure}[htbp]\centering ${FIG('0.6\\linewidth')}\caption{Damped E--I oscillations.}\label{fig1}\end{figure}
 \section{Discussion}
 ${DISCUSSION}
 
@@ -670,7 +670,7 @@ ${MODEL}
 \begin{proof}Follows from the eigenvalues $\lambda_\pm = \tfrac12\left(\operatorname{tr}J \pm \sqrt{(\operatorname{tr}J)^2 - 4\det J}\right)$.\end{proof}
 \section{Results}
 ${RESULTS('fig1')}
-\begin{figure}[h]\centering ${FIG('0.6\\linewidth')}\caption{Damped E--I oscillations.}\label{fig1}\end{figure}
+\begin{figure}[htbp]\centering ${FIG('0.6\\linewidth')}\caption{Damped E--I oscillations.}\label{fig1}\end{figure}
 \section{Discussion}
 ${DISCUSSION}
 
@@ -727,7 +727,7 @@ ${MODEL}
 
 \section{Numerical continuation}
 ${RESULTS('fig1')}
-\begin{figure}[h]\centering ${FIG('0.7\\linewidth')}\caption{Damped oscillations before the Hopf point.}\label{fig1}\end{figure}
+\begin{figure}[htbp]\centering ${FIG('0.7\\linewidth')}\caption{Damped oscillations before the Hopf point.}\label{fig1}\end{figure}
 
 \section{Conclusions}
 ${DISCUSSION}
@@ -767,7 +767,7 @@ ${DISCUSSION}
 ${MODEL}
 \section{Avalanche statistics}
 ${RESULTS('fig1')} Avalanche sizes follow $P(s) \propto s^{-3/2}$ at criticality.
-\begin{figure}[h]\centering ${FIG('0.65\\linewidth')}\caption{Damped E--I oscillations.}\label{fig1}\end{figure}
+\begin{figure}[htbp]\centering ${FIG('0.65\\linewidth')}\caption{Damped E--I oscillations.}\label{fig1}\end{figure}
 \section{Conclusions}
 ${DISCUSSION}
 \section*{Acknowledgments}
@@ -806,7 +806,7 @@ ${DISCUSSION}
 ${MODEL}
 \section{Results}
 ${RESULTS('fig1')}
-\begin{figure}[h]\centering ${FIG('0.6\\linewidth')}\caption{Damped E--I oscillations.}\label{fig1}\end{figure}
+\begin{figure}[htbp]\centering ${FIG('0.6\\linewidth')}\caption{Damped E--I oscillations.}\label{fig1}\end{figure}
 \section{Discussion}
 ${DISCUSSION}
 \section*{Acknowledgments}
@@ -860,7 +860,7 @@ Repository links.
 \clearpage
 \nolinenumbers
 \section*{Figures}
-\begin{figure}[h]\centering ${FIG('0.7\\linewidth')}
+\begin{figure}[htbp]\centering ${FIG('0.7\\linewidth')}
 \caption{\textbf{Damped E--I oscillations.} Full legend text.}\label{fig1}\end{figure}
 \end{document}
 `,
@@ -896,7 +896,7 @@ ${DISCUSSION}
 ${MODEL}
 \section{Results}
 ${RESULTS('fig1')}
-\begin{figure}[h]\centering ${FIG('0.6\\linewidth')}\caption{Damped E--I oscillations.}\label{fig1}\end{figure}
+\begin{figure}[htbp]\centering ${FIG('0.6\\linewidth')}\caption{Damped E--I oscillations.}\label{fig1}\end{figure}
 \section{Discussion}
 ${DISCUSSION}
 
@@ -941,7 +941,7 @@ Population rate models \cite{wilson1972} are a good benchmark: they are short to
 \section{Method}
 ${MODEL}
 \section{Experiments}
-\begin{table}[h]\centering\caption{Pass rate on simulation tasks (illustrative numbers).}
+\begin{table}[htbp]\centering\caption{Pass rate on simulation tasks (illustrative numbers).}
 \begin{tabular}{lcc}\toprule Method & Valid code & Correct dynamics\\\midrule
 Prompt only & 0.71 & 0.42\\ + unit tests & 0.88 & 0.63\\ + physics checks & \textbf{0.93} & \textbf{0.81}\\\bottomrule\end{tabular}\end{table}
 \section{Related work}
@@ -1042,10 +1042,10 @@ J = \begin{pmatrix} (-1 + w_{EE}S'_E)/\tau_E & -w_{EI}S'_E/\tau_E \\ w_{IE}S'_I/
 \end{equation}
 
 \section{Supplementary figures}
-\begin{figure}[h]\centering ${FIG('0.6\\linewidth')}\caption{Damped E--I oscillations for the parameters in Table~\ref{tab:params}.}\label{fig:s1}\end{figure}
+\begin{figure}[htbp]\centering ${FIG('0.6\\linewidth')}\caption{Damped E--I oscillations for the parameters in Table~\ref{tab:params}.}\label{fig:s1}\end{figure}
 
 \section{Supplementary tables}
-\begin{table}[h]\centering\caption{Model parameters.}\label{tab:params}
+\begin{table}[htbp]\centering\caption{Model parameters.}\label{tab:params}
 \begin{tabular}{lll}\toprule Symbol & Value & Meaning\\\midrule
 $\tau_E$ & 10 ms & excitatory time constant\\ $\tau_I$ & 20 ms & inhibitory time constant\\ $w_{EE}$ & 12 & E$\to$E coupling\\\bottomrule\end{tabular}\end{table}
 
@@ -1174,7 +1174,7 @@ ${MODEL}
 \keyeq{\[\tau\frac{dr}{dt} = -r + F\!\left(\textstyle\sum_j w_j u_j\right)\]}
 \section{Oscillations}
 ${RESULTS('fig:osc')}\margin{See Ermentrout and Terman (2010) for a geometric treatment.}
-\begin{figure}[h]\centering ${FIG('0.85\\linewidth')}\caption{Damped E--I oscillations.}\label{fig:osc}\end{figure}
+\begin{figure}[htbp]\centering ${FIG('0.85\\linewidth')}\caption{Damped E--I oscillations.}\label{fig:osc}\end{figure}
 \begin{exercises}
 \item Derive the Jacobian of Eqs.~\eqref{eq:E}--\eqref{eq:I}.
 \item Find the condition for a Hopf bifurcation when $w_{II}=0$.
@@ -1220,7 +1220,7 @@ Collective behaviour emerges from many simple interacting units.
 \aside{Why rate models?}{${MODEL}}
 \section{Transition to chaos}
 ${RESULTS('fig:c1')}
-\begin{figure}[h]\centering ${FIG('0.6\\linewidth')}\caption{Damped E--I oscillations.}\label{fig:c1}\end{figure}
+\begin{figure}[htbp]\centering ${FIG('0.6\\linewidth')}\caption{Damped E--I oscillations.}\label{fig:c1}\end{figure}
 \section*{Exercises}
 \exercise{Hopf point \textnormal{(Mathematics, $\circledS$)}}{Show that a pair of complex eigenvalues crosses the imaginary axis when $\operatorname{tr}J=0$.}
 \exercise{Avalanches \textnormal{(Computation, $\circledS\circledS$)}}{Simulate a branching process and estimate the exponent of $P(s)$ \cite{beggs2003}.}
@@ -1313,7 +1313,7 @@ Neurons are excitable dynamical systems. ${DISCUSSION}
 ${MODEL}
 \section{Oscillations}
 ${RESULTS('fig:exc')}
-\begin{figure}[h]\centering ${FIG('0.65\\linewidth')}\caption{Damped E--I oscillations.}\label{fig:exc}\end{figure}
+\begin{figure}[htbp]\centering ${FIG('0.65\\linewidth')}\caption{Damped E--I oscillations.}\label{fig:exc}\end{figure}
 `,
   }),
 
