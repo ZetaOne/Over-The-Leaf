@@ -77,62 +77,133 @@ function equal(a: FileContent, b: FileContent) {
   return true;
 }
 
+/** A short fingerprint of a file's content, kept between visits to tell who changed what. */
+function fingerprint(c: FileContent): string {
+  let h = 0x811c9dc5;
+  if (typeof c === 'string') for (let i = 0; i < c.length; i++) { h ^= c.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  else for (let i = 0; i < c.byteLength; i++) { h ^= c[i]; h = Math.imul(h, 0x01000193); }
+  return `${typeof c === 'string' ? 't' : 'b'}${typeof c === 'string' ? c.length : c.byteLength}:${(h >>> 0).toString(36)}`;
+}
+
+/** "chapter.tex" → "chapter (browser copy).tex" */
+function copyName(p: string) {
+  const m = /^(.*?)(\.[^./]+)?$/.exec(p)!;
+  return `${m[1]} (browser copy)${m[2] || ''}`;
+}
+
 /**
  * Polls the folder; reports files that changed on disk since the last poll.
  * Writes made through `write()` are remembered so they are not echoed back.
+ * What the folder held at the last sync is kept (as fingerprints, under `baseKey`), so that on the next
+ * visit edits made on disk while the app was closed are picked up instead of overwritten.
  */
 export class FolderSync {
   private known = new Map<string, FileContent>();
+  /** Bumped on every write/remove of a path; a poll ignores paths that changed while it was reading. */
+  private version = new Map<string, number>();
+  private pending = new Map<string, number>();
   private timer: number | undefined;
   private busy = false;
+  private stopped = false;
+  private saveTimer: number | undefined;
 
-  constructor(public root: FileSystemDirectoryHandle, private onDiskChange: (changes: Map<string, FileContent | null>) => void) {}
+  constructor(public root: FileSystemDirectoryHandle, private onDiskChange: (changes: Map<string, FileContent | null>) => void, private baseKey?: string) {}
 
-  /** Initial reconcile. Returns the disk snapshot. */
+  private loadBase(): Record<string, string> | null {
+    if (!this.baseKey) return null;
+    try { return JSON.parse(localStorage.getItem(this.baseKey) || 'null'); } catch { return null; }
+  }
+
+  private saveBase() {
+    if (!this.baseKey) return;
+    clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => {
+      const base: Record<string, string> = {};
+      for (const [p, c] of this.known) base[p] = fingerprint(c);
+      try { localStorage.setItem(this.baseKey!, JSON.stringify(base)); } catch { /* storage full: next visit falls back to "project wins" */ }
+    }, 300);
+  }
+
+  private bump(path: string) { this.version.set(path, (this.version.get(path) || 0) + 1); }
+
+  /** Initial reconcile. Returns the disk snapshot; changes found on disk are passed to `onDiskChange`. */
   async start(local: Record<string, FileContent>, preferDisk: boolean): Promise<Map<string, DiskEntry>> {
     const disk = await readFolder(this.root);
+    const fromDisk = new Map<string, FileContent | null>();
     if (preferDisk) {
       for (const [p, e] of disk) this.known.set(p, e.content);
     } else {
+      const base = this.loadBase();
       for (const [p, c] of Object.entries(local)) {
         if (IGNORE.test(p)) continue;
         const d = disk.get(p);
-        if (!d || !equal(d.content, c)) await writeToFolder(this.root, p, c);
-        this.known.set(p, c);
+        if (d && equal(d.content, c)) { this.known.set(p, c); continue; }
+        const was = base?.[p];
+        const localSame = was !== undefined && fingerprint(c) === was;
+        const diskSame = was !== undefined && !!d && fingerprint(d.content) === was;
+        if (was !== undefined && localSame && !diskSame) {
+          // Only the folder changed (edited or deleted there) since the last sync: take it.
+          if (d) { fromDisk.set(p, d.content); this.known.set(p, d.content); } else fromDisk.set(p, null);
+        } else if (was !== undefined && d && !localSame && !diskSame) {
+          // Both changed: the folder's version wins and the browser's is kept beside it.
+          const cp = copyName(p);
+          fromDisk.set(p, d.content); this.known.set(p, d.content);
+          fromDisk.set(cp, c); await writeToFolder(this.root, cp, c); this.known.set(cp, c);
+        } else {
+          await writeToFolder(this.root, p, c);
+          this.known.set(p, c);
+        }
       }
-      for (const [p, e] of disk) if (!(p in local)) this.known.set(p, e.content);
+      for (const [p, e] of disk) {
+        if (p in local) continue;
+        this.known.set(p, e.content);
+        // New in the folder since the last sync (or never synced): bring it in.
+        if (!base || base[p] === undefined) fromDisk.set(p, e.content);
+      }
     }
-    this.timer = window.setInterval(() => this.poll(), 2000);
+    this.saveBase();
+    if (fromDisk.size) this.onDiskChange(fromDisk);
+    if (!this.stopped) this.timer = window.setInterval(() => this.poll(), 2000);
     return disk;
   }
 
-  stop() { clearInterval(this.timer); }
+  stop() { this.stopped = true; clearInterval(this.timer); }
 
   async write(path: string, content: FileContent) {
     if (IGNORE.test(path)) return;
     const prev = this.known.get(path);
     if (prev !== undefined && equal(prev, content)) return;
     this.known.set(path, content);
-    await writeToFolder(this.root, path, content);
+    this.bump(path);
+    this.pending.set(path, (this.pending.get(path) || 0) + 1);
+    try { await writeToFolder(this.root, path, content); } finally { this.pending.set(path, this.pending.get(path)! - 1); this.bump(path); }
+    this.saveBase();
   }
 
   async remove(path: string) {
     this.known.delete(path);
+    this.bump(path);
     await deleteFromFolder(this.root, path);
+    this.saveBase();
   }
 
   private async poll() {
-    if (this.busy) return;
+    if (this.busy || this.stopped) return;
     this.busy = true;
     try {
+      const before = new Map(this.version);
       const disk = await readFolder(this.root);
+      if (this.stopped) return;
+      // A path written or removed while the folder was being read may have been read half-way: leave it to the next poll.
+      const settled = (p: string) => !this.pending.get(p) && this.version.get(p) === before.get(p);
       const changes = new Map<string, FileContent | null>();
       for (const [p, e] of disk) {
+        if (!settled(p)) continue;
         const k = this.known.get(p);
         if (k === undefined || !equal(k, e.content)) { changes.set(p, e.content); this.known.set(p, e.content); }
       }
-      for (const p of [...this.known.keys()]) if (!disk.has(p)) { changes.set(p, null); this.known.delete(p); }
-      if (changes.size) this.onDiskChange(changes);
+      for (const p of [...this.known.keys()]) if (!disk.has(p) && settled(p)) { changes.set(p, null); this.known.delete(p); }
+      if (changes.size) { this.saveBase(); this.onDiskChange(changes); }
     } catch (e) {
       console.warn('Folder sync poll failed', e);
     } finally {

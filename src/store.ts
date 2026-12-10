@@ -129,7 +129,7 @@ export async function createProject(
   const mainFile =
     opts.mainFile ||
     (Object.keys(files).includes('main.tex') ? 'main.tex' : guessMainFile(files) || 'main.tex');
-  const p: Project = { id: uid(), name, created: now, updated: now, mainFile, engine: mainFile.endsWith('.typ') ? 'typst' : 'pdflatex', ...opts };
+  const p: Project = { id: uid(), name, created: now, updated: now, mainFile, engine: mainFile.endsWith('.typ') ? 'typst' : guessEngine(files[mainFile]), ...opts };
   if (mainFile.endsWith('.typ')) p.engine = 'typst';
   await saveProject(p);
   const t = await tx('files', 'readwrite');
@@ -139,6 +139,27 @@ export async function createProject(
   }
   await new Promise((r) => (t.oncomplete = r));
   return p;
+}
+
+/** A project path made safe: forward slashes, no leading slash, no empty, "." or ".." parts. */
+export function safePath(p: string): string {
+  return p.replace(/\\/g, '/').split('/').filter((s) => s && s !== '.' && s !== '..').join('/');
+}
+
+/** Files in a zip or folder that are not part of the project. */
+export function isJunkPath(p: string): boolean {
+  return /(^|\/)(__MACOSX|\.git|\.svn|node_modules)\//.test(p) || /(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/.test(p);
+}
+
+/** The TeX engine a document asks for: a "% !TEX program" line, or packages that need XeLaTeX/LuaLaTeX. */
+export function guessEngine(main: FileContent | undefined): 'pdflatex' | 'xelatex' | 'lualatex' {
+  if (typeof main !== 'string') return 'pdflatex';
+  const magic = /^%\s*!\s*TEX\s+(?:TS-)?program\s*=\s*(\w+)/im.exec(main)?.[1].toLowerCase();
+  if (magic === 'xelatex' || magic === 'lualatex' || magic === 'pdflatex') return magic;
+  const code = main.replace(/(^|[^\\])%.*$/gm, '$1');
+  if (/\\directlua|\\usepackage(\[[^\]]*\])?\{[^}]*\b(luacode|luatextra|lua-visual-debug)\b/.test(code)) return 'lualatex';
+  if (/\\usepackage(\[[^\]]*\])?\{[^}]*\b(fontspec|unicode-math|polyglossia|xeCJK|xltxtra|mathspec)\b/.test(code) || /\\documentclass(\[[^\]]*\])?\{(ctexart|ctexrep|ctexbook)\}/.test(code)) return 'xelatex';
+  return 'pdflatex';
 }
 
 export function guessMainFile(files: Record<string, FileContent>): string | undefined {

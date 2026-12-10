@@ -1,6 +1,6 @@
 import './styles.css';
 import * as store from './store';
-import { settings, isTextPath, type Project } from './store';
+import { settings, isTextPath, safePath, isJunkPath, type Project } from './store';
 import { applyTheme, THEMES } from './themes';
 import { App, leafLogo, githubMark } from './app';
 import { installDialogs, githubLoginDialog, repoPicker, settingsDialog, restoreSnapshot } from './dialogs';
@@ -308,12 +308,12 @@ function importZip() {
     if (!f) return;
     const { unzipSync } = await import('fflate');
     const entries = unzipSync(new Uint8Array(await f.arrayBuffer()));
-    const names = Object.keys(entries).filter((n) => !n.endsWith('/') && !n.startsWith('__MACOSX') && !n.includes('/.git/'));
+    const names = Object.keys(entries).filter((n) => !n.endsWith('/') && !isJunkPath('/' + n) && safePath(n));
     const first = names[0]?.split('/') || [];
     let prefix = '';
     if (first.length > 1 && names.every((n) => n.startsWith(first[0] + '/'))) prefix = first[0] + '/';
     const files: Record<string, string | Uint8Array> = {};
-    for (const n of names) { const p = n.slice(prefix.length); files[p] = isTextPath(p) ? new TextDecoder().decode(entries[n]) : entries[n]; }
+    for (const n of names) { const p = safePath(n.slice(prefix.length)); if (p) files[p] = isTextPath(p) ? new TextDecoder().decode(entries[n]) : entries[n]; }
     const p = await store.createProject(f.name.replace(/\.zip$/i, ''), files);
     location.hash = `#/project/${p.id}`;
   } });
@@ -413,7 +413,7 @@ async function writeTo(projectId: string | undefined, path: string, content: str
 }
 const b64 = (u: Uint8Array) => { let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
 const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-const cleanPath = (p: string) => p.replace(/^\/+/, '').replace(/\\/g, '/');
+const cleanPath = (p: string) => { const c = safePath(p); if (!c) throw new Error(`Not a valid file path: ${p}`); return c; };
 
 const api: AgentApi = {
   async listProjects() {

@@ -3,7 +3,7 @@
 import { DriveSync, driveSignedIn, type DriveLink } from './gdrive';
 import { forwardPoint, inversePoint } from './typst-sync';
 import * as store from './store';
-import { settings, isTextPath, type Project, type FileContent } from './store';
+import { settings, isTextPath, safePath, isJunkPath, type Project, type FileContent } from './store';
 import { Editor } from './editor';
 import { PdfView } from './pdfview';
 import { SyncTex } from './synctex';
@@ -32,6 +32,7 @@ export class App {
   synctex: SyncTex | null = null;
   collab: CollabSession | null = null;
   folder: FolderSync | null = null;
+  private folderStarting: FolderSync | null = null;
   drive: DriveSync | null = null;
   compiling = false;
   editor!: Editor;
@@ -414,7 +415,8 @@ export class App {
         else this.setFile(p, c, 'disk');
       }
       this.setStatus(`Picked up ${changes.size} change(s) from disk`);
-    });
+    }, `otl-folder-base:${this.project.id}`);
+    this.folderStarting = fs;
     let preferDisk = false;
     if (firstLink) {
       const disk = await (await import('./localfolder')).readFolder(handle);
@@ -424,7 +426,10 @@ export class App {
           'Load from folder');
       }
     }
+    const project = this.project;
     const disk = await fs.start(this.fileRecord(), preferDisk);
+    // The project was closed or another folder linked while the folder was being read.
+    if (this.project !== project || this.folderStarting !== fs) { fs.stop(); return; }
     if (preferDisk) for (const [p, e] of disk) this.setFile(p, e.content, 'disk');
     this.folder = fs;
     await store.saveHandle(this.project.id, handle);
@@ -470,6 +475,7 @@ export class App {
     if (!this.project) return;
     this.folder?.stop();
     this.folder = null;
+    this.folderStarting = null;
     await store.saveHandle(this.project.id, null);
     this.setStatus('Folder unlinked');
     this.updateEditorStatus();
@@ -1058,14 +1064,16 @@ export class App {
 
   async addUploadedFiles(list: File[], dir = '') {
     for (const f of list) {
-      const path = (dir ? dir + '/' : '') + ((f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name);
+      const path = safePath((dir ? dir + '/' : '') + ((f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name));
+      if (!path || isJunkPath('/' + path)) continue;
       if (f.name.toLowerCase().endsWith('.zip')) {
         const { unzipSync } = await import('fflate');
         const entries = unzipSync(new Uint8Array(await f.arrayBuffer()));
-        const names = Object.keys(entries).filter((n) => !n.endsWith('/') && !n.startsWith('__MACOSX'));
+        const names = Object.keys(entries).filter((n) => !n.endsWith('/') && !isJunkPath('/' + n) && safePath(n));
         const common = commonPrefix(names);
         for (const n of names) {
-          const p = (dir ? dir + '/' : '') + n.slice(common.length);
+          const p = safePath((dir ? dir + '/' : '') + n.slice(common.length));
+          if (!p) continue;
           this.setFile(p, isTextPath(p) ? new TextDecoder().decode(entries[n]) : entries[n], 'ui');
         }
         continue;
@@ -1078,7 +1086,8 @@ export class App {
   private async newFileDialog(prefix = '') {
     const name = await promptDialog('New file', 'File name (folders with “/”)', prefix || 'chapter.tex', 'Create');
     if (!name) return;
-    const p = name.replace(/^\/+/, '');
+    const p = safePath(name.trim());
+    if (!p) return toast('That isn’t a valid file name', 'error');
     if (this.files.has(p)) return toast('That file already exists', 'error');
     this.setFile(p, isTextPath(p) ? '' : new Uint8Array(), 'ui');
     this.openFile(p);
@@ -1324,9 +1333,10 @@ export class App {
     if (!box) return;
     // What the equation editor gets: plain maths without labels, comments or alignment environments.
     let latex = '', wrapped = '';
-    let labels: string[] = [];
+    let labels: string[] = [], comments: string[] = [];
     if (at && L === 'tex') {
       labels = [...at.body.matchAll(/\\(label\{[^}]*\}|nonumber|notag)/g)].map((m) => m[0]);
+      comments = [...at.body.matchAll(/(?:^|[^\\])(%[^\n]*)/g)].map((m) => m[1].trimEnd());
       const body = at.body.replace(/\\(label\{[^}]*\}|nonumber|notag)/g, '').replace(/(^|[^\\])%[^\n]*/g, '$1').trim();
       const base = at.env.replace('*', '');
       wrapped = /^(align|flalign|eqnarray)$/.test(base) ? 'aligned' : /^(gather|multline)$/.test(base) ? 'gathered' : '';
@@ -1356,7 +1366,9 @@ export class App {
             // Keep the source's own layout: a formula on its own lines stays on its own lines.
             const lead = /^\s*/.exec(at.body)![0], trail = /\s*$/.exec(at.body)![0];
             const ind = /\n([ \t]*)$/.exec(lead)?.[1] ?? '';
-            const text = (ind ? body.replace(/\n/g, '\n' + ind) : body) + (labels.length ? ' ' + labels.join(' ') : '');
+            let text = (ind ? body.replace(/\n/g, '\n' + ind) : body) + (labels.length ? ' ' + labels.join(' ') : '');
+            // Comments can't stay where they were inside the formula; keep them, each on its own line, after it.
+            if (comments.length) text += ind ? comments.map((c) => '\n' + ind + c).join('') : ' ' + comments.join(' ') + '\n';
             this.editor.replaceRange(at.innerFrom, at.innerTo, lead + text + trail);
           } else if (display) this.insertBlock(`\\begin{equation}\n  ${body}\n\\end{equation}`);
           else this.editor.replaceRange(sel.from, sel.to, `$${body}$`);
