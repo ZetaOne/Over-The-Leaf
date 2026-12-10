@@ -31,7 +31,7 @@ import { refHover, citeLabel, refLabel } from './refcards';
 import type { BibEntry, LabelInfo } from './texttools';
 import * as RE from './richedit';
 import { keyLabel } from './platform';
-import { autoFormat, mathPreview, typstMathPreview, selectionBubble, slashSource, type BubbleAct } from './assist';
+import { autoFormat, mathPreview, typstMathPreview, selectionBubble, slashSource, mathSpanAt, typMathAt, type BubbleAct } from './assist';
 
 // ---------- languages ----------
 const latexLang = StreamLanguage.define(stex);
@@ -262,6 +262,8 @@ export class Editor {
         { key: 'Mod-Shift-7', run: () => this.list('enumerate') },
         { key: 'Mod-Shift-8', run: () => this.list('itemize') },
         RE.listEnter(() => this.lang),
+        // Alt+= opens the equation editor, as in Word.
+        { key: 'Alt-=', run: () => { if (!this.lang || !this.onEditMath) return false; this.onEditMath(); return true; } },
         // Tab / Shift-Tab on a list item nests it under the item above or moves it back out (Word/Docs).
         { key: 'Tab', run: (v) => !!this.lang && RE.nestItems(v, this.lang), shift: (v) => !!this.lang && RE.unnestItems(v, this.lang) },
         ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap,
@@ -349,7 +351,7 @@ export class Editor {
     return [
       s.autoFormat && tex ? autoFormat(() => this.lang) : [],
       s.selectionBar ? selectionBubble({ lang: () => this.lang, act: (a) => this.onBubble?.(a) }) : [],
-      s.mathPreview ? (tex ? mathPreview() : typstMathPreview()) : [],
+      s.mathPreview ? (tex ? mathPreview(() => this.onEditMath?.()) : typstMathPreview(() => this.onEditMath?.())) : [],
       s.refCards ? refHover({ lang: () => this.lang, bib: () => this.sources.bib(), labels: () => this.sources.labelMap(), go: (f, at, key) => this.sources.go(f, at, key) }) : [],
     ];
   }
@@ -533,6 +535,31 @@ export class Editor {
     this.view.focus();
   }
   get doc() { return this.view.state.doc.toString(); }
+  /** Opens the equation editor (Alt+=, the preview's Edit button). */
+  onEditMath?: () => void;
+  /** The formula at the cursor: where its body is and the body as LaTeX for an equation editor. */
+  mathAtCursor(): { from: number; to: number; innerFrom: number; innerTo: number; body: string; display: boolean; env: string } | null {
+    const st = this.view.state, pos = st.selection.main.head, L = this.lang;
+    if (L === 'typ') {
+      const m = typMathAt(st, pos);
+      return m ? { from: m.from, to: m.to, innerFrom: m.from + 1, innerTo: m.to - 1, body: m.tex, display: m.display, env: '' } : null;
+    }
+    if (L !== 'tex') return null;
+    const m = mathSpanAt(st, pos);
+    if (!m) return null;
+    const s = st.sliceDoc(m.from, m.to);
+    const env = /^\\begin\{([^}]*)\}/.exec(s);
+    const open = env ? env[0].length : s.startsWith('$$') || s.startsWith('\\[') || s.startsWith('\\(') ? 2 : 1;
+    const close = env ? `\\end{${env[1]}}`.length : open;
+    return { from: m.from, to: m.to, innerFrom: m.from + open, innerTo: m.to - close, body: st.sliceDoc(m.from + open, m.to - close), display: m.display, env: env?.[1] || '' };
+  }
+  selectionRange() { const r = this.view.state.selection.main; return { from: r.from, to: r.to }; }
+  /** Screen box of a document range (for placing popups). */
+  boxOf(from: number, to: number) {
+    const a = this.view.coordsAtPos(from), b = this.view.coordsAtPos(to) || a;
+    if (!a) return null;
+    return { left: a.left, top: Math.min(a.top, b!.top), bottom: Math.max(a.bottom, b!.bottom) };
+  }
   /** Move the text [from, to) so it starts at `at` (one undo step); the cursor goes to its new start. */
   moveBlock(from: number, to: number, at: number, text = this.view.state.sliceDoc(from, to)) {
     const start = at <= from ? at : at - (to - from);

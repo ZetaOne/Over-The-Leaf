@@ -8,7 +8,8 @@ import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemir
 type Katex = typeof import('katex').default;
 let katex: Katex | null = null;
 let katexLoading: Promise<Katex> | null = null;
-const loadKatex = () => (katexLoading ||= Promise.all([import('katex'), import('katex/dist/katex.min.css')]).then(([m]) => (katex = m.default)));
+// mhchem adds \ce{…} for chemistry (formulas, reactions, ions) to KaTeX.
+const loadKatex = () => (katexLoading ||= Promise.all([import('katex'), import('katex/dist/katex.min.css'), import('katex/contrib/mhchem')]).then(([m]) => (katex = m.default)));
 
 interface Tok {
   kind: 'heading' | 'fmt' | 'item' | 'env' | 'imath' | 'dmath' | 'image' | 'chip' | 'title' | 'tablebtn';
@@ -210,6 +211,11 @@ function scan(doc: Text) {
           }
         }
       }
+    }
+    if ((name === 'ce' || name === 'pu') && s[after] === '{') {
+      // Chemistry in running text: \ce{H2O} is drawn like inline maths.
+      const close = closeBrace(s, after);
+      if (close > 0) { toks.push({ kind: 'imath', from: i, to: close + 1, tex: s.slice(i, close + 1) }); i = close + 1; continue; }
     }
     if (name === 'hl' && s[after] === '{') {
       const close = closeBrace(s, after);

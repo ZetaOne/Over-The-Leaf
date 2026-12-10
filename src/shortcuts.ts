@@ -62,7 +62,7 @@ export type AppAction =
   | 'symbols' | 'inlineMath' | 'displayMath' | 'lineComment' | 'logs' | 'downloadPdf' | 'zoomIn' | 'zoomOut' | 'wordCount'
   | 'newFile' | 'upload' | 'settings' | 'formatTypst' | 'bold' | 'italic' | 'underline' | 'mono' | 'bullets' | 'numbers'
   | 'style:p' | 'style:section' | 'style:subsection' | 'style:subsubsection' | 'style:paragraph' | 'toggleComment' | 'slash'
-  | 'color' | 'highlight';
+  | 'color' | 'highlight' | 'mathEditor';
 
 export interface Host { view: EditorView | null; act(a: AppAction): void }
 
@@ -157,7 +157,9 @@ export const SHORTCUTS: Shortcut[] = [
     when: (c) => Math.max(clicked(c, 'inlineMath'), c.math === 'inline' ? 0.4 : 0), run: (h) => h.act('inlineMath') },
   { id: 'displayMath', title: 'Numbered equation', group: 'Insert', gesture: '∫∫ button', desc: 'An equation on its own line with a number you can \\ref.', words: 'equation display align formula', langs: ['tex', 'typ'],
     when: (c) => Math.max(clicked(c, 'displayMath'), c.math === 'display' ? 0.35 : 0), run: (h) => h.act('displayMath') },
-  { id: 'symbols', title: 'Symbol palette', group: 'Insert', gesture: 'Ω button', desc: 'Search by name or meaning (“alpha”, “less or equal”, “real numbers”, “fraction”); recent symbols come first. Outside maths it adds $…$, and any package the symbol needs.', words: 'greek alpha arrow special character fraction matrix', langs: ['tex', 'typ'],
+  { id: 'mathEditor', title: 'Equation editor', group: 'Insert', keys: ['Alt-='], desc: 'Build or edit a formula visually, with an on-screen keyboard for calculus, algebra, physics and statistics. With the cursor in maths it edits that formula; it is written back as LaTeX (or Typst).', words: 'equation editor visual maths formula wysiwyg keyboard', langs: ['tex', 'typ'],
+    when: (c) => Math.max(clicked(c, 'mathEditor'), c.math ? 0.75 : 0), run: (h) => h.act('mathEditor') },
+  { id: 'symbols', title: 'Symbol palette', group: 'Insert', gesture: 'Ω button', desc: 'Search by name or meaning (“alpha”, “less or equal”, “derivative”, “ket”, “joule”, “equilibrium”); maths, calculus, linear algebra, statistics, physics, units and chemistry (\\ce). Recent symbols come first. Outside maths it adds $…$, and any package needed.', words: 'greek alpha arrow special character fraction matrix chemistry physics units statistics calculus', langs: ['tex', 'typ'],
     when: (c) => Math.max(clicked(c, 'symbols'), c.math ? 0.8 : 0), run: (h) => h.act('symbols') },
   { id: 'lineComment', title: 'Comment on this line', group: 'Insert', gesture: '💬 button', desc: 'Leave a note for co-authors on the current line (not printed).', words: 'note review annotate', langs: ['tex', 'typ', 'bib'],
     when: (c) => clicked(c, 'lineComment'), run: (h) => h.act('lineComment') },

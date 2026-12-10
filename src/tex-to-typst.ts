@@ -18,7 +18,8 @@ export function mathToTypst(tex: string): string {
     .replace(/\\([a-zA-Z]+)/g, (m, name: string) => (MATH_STRUCT.has(name) || symbolMap.has(name) ? m : `\\operatorname{${name}}`));
   // Multi-line bodies (align, eqnarray...) need an alignment environment for tex2typst.
   if (/&|\\\\/.test(clean) && !/\\begin\{/.test(clean)) clean = `\\begin{aligned}${clean.replace(/&=?&/g, '&')}\\end{aligned}`;
-  try { return tex2typst(clean); } catch { return `"${tex.trim().replace(/["\\]/g, ' ')}"`; }
+  // Names newer Typst renamed (the bundled compiler rejects the old ones).
+  try { return tex2typst(clean).replace(/\b(times|plus|minus|dot|div)\.circle\b/g, '$1.o').replace(/\balef\b/g, 'aleph'); } catch { return `"${tex.trim().replace(/["\\]/g, ' ')}"`; }
 }
 
 /** Find the {...} argument starting at s[i] === '{'; returns [content, indexAfter]. */

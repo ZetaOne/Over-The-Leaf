@@ -649,6 +649,7 @@ export class App {
       h('span', { class: 'vsep' }),
       fmt('∑', 'Inline maths', () => this.editor.wrap('$', '$'), '', 'inlineMath'),
       fmt('∫∫', 'Display maths', () => (isTyp() ? this.editor.wrap('$ ', ' $') : this.editor.wrap('\\begin{equation}\n  ', '\n\\end{equation}')), '', 'displayMath'),
+      fmt('√x', `Equation editor (${keyLabel('Alt-=')})`, () => this.editMath(), '', 'mathEditor'),
       fmt('Ω', 'Symbol palette', () => this.symbolPalette(), '', 'symbols'),
       h('span', { class: 'vsep' }),
       fmt('🖼', 'Insert image (or drag/paste an image into the text)', () => this.insertFigure(), 'labelled', 'image'),
@@ -715,6 +716,7 @@ export class App {
     this.editor.onChange = (path, content) => { this.setFile(path, content, 'editor'); this.updateEditorStatus(); this.editsSinceCompile++; };
     this.editor.onCursor = () => { this.updateEditorStatus(); this.highlightOutline(); this.refreshFormatBar(); this.coach.refresh(); };
     this.editor.onLink = () => this.linkDialog();
+    this.editor.onEditMath = () => this.editMath();
     this.editor.onFiles = (files) => this.insertImages(files);
     this.editor.onEditTable = (pos) => this.tableEditor(pos);
     this.editor.onNotice = (msg) => toast(msg, 'info');
@@ -815,6 +817,7 @@ export class App {
       case 'formatTypst': if (this.current?.endsWith('.typ')) ed.formatTypst(); else toast('Formatting is available for Typst (.typ) files', 'info'); break;
       case 'bold': case 'italic': case 'underline': case 'mono': ed.toggleFormat(a); break;
       case 'highlight': this.highlight(); break;
+      case 'mathEditor': this.editMath(); break;
       case 'color': this.colorMenu(this.fmtButtons.color); break;
       case 'bullets': ed.list('itemize'); break;
       case 'numbers': ed.list('enumerate'); break;
@@ -1207,33 +1210,45 @@ export class App {
   private symbolPalette() {
     const L = this.editor.lang;
     if (!L) return toast('Symbols can be inserted in .tex and .typ files', 'info');
-    import('./latex-data').then(({ SYMBOLS, SYMBOL_WORDS, SYMBOL_PKG }) => {
+    import('./latex-data').then(({ SYMBOLS, SYMBOL_WORDS, SYMBOL_PKG, SYMBOL_TEXT, SYMBOL_TYP, symbolPackage }) => {
       const KEY = 'otl-recent-symbols';
       const recent: string[] = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch { return []; } })();
       const all = Object.entries(SYMBOLS).flatMap(([group, list]) => list.map(([ch, cmd]) => ({ group, ch, cmd, hay: `${ch} ${cmd} ${cmd.replace(/[\\{}^_[\]]/g, ' ')} ${SYMBOL_WORDS[cmd] || ''} ${group}`.toLowerCase() })));
-      const q = h('input', { class: 'input sym-search', placeholder: 'Search: “alpha”, “arrow”, “less or equal”, “real numbers”, “fraction”…' }) as HTMLInputElement;
+      const q = h('input', { class: 'input sym-search', placeholder: 'Search: “alpha”, “less or equal”, “derivative”, “ket”, “joule”, “equilibrium”, “variance”…' }) as HTMLInputElement;
       const body = h('div', { class: 'sym-body' });
-      const tip = h('div', { class: 'small muted sym-tip' }, L === 'tex' ? 'Outside maths the symbol is wrapped in $…$; packages it needs are added to the preamble.' : 'Inserted as Typst maths (wrapped in $…$ outside maths).');
+      const tip = h('div', { class: 'small muted sym-tip' }, L === 'tex' ? 'Outside maths the symbol is wrapped in $…$; packages it needs (amssymb, mhchem for chemistry) are added to the preamble.' : 'Inserted as Typst maths (wrapped in $…$ outside maths).');
       const insert = async (cmd: string) => {
         m.close();
         localStorage.setItem(KEY, JSON.stringify([cmd, ...recent.filter((x) => x !== cmd)].slice(0, 16)));
         const doc = this.editor.doc, pos = this.editor.cursor;
         const ctx = doc.slice(Math.max(0, pos - 4000), pos);
         const inMath = !!RE.mathAt(ctx, ctx.length, L);
-        let text = cmd, hole = -1;
-        if (L === 'typ') { const { mathToTypst } = await import('./tex-to-typst'); text = mathToTypst(cmd).trim(); }
-        else {
-          hole = cmd.search(/\{\}|\[\]|\(\s+\\right|\[\s+\\right|\\lvert \\|\\lVert \\|\\lfloor \\|\\lceil \\|\{pmatrix\}\s/);
-          if (hole >= 0) hole += cmd.slice(hole).match(/^(\{|\[|\(\s|\[\s|\\lvert |\\lVert |\\lfloor |\\lceil |\{pmatrix\}\s)/)![0].length;
+        const CUR = '‸';
+        let text = cmd;
+        let raw = SYMBOL_TEXT(cmd); // chemistry: \ce{…} works in text and in maths
+        if (L === 'typ') {
+          if (SYMBOL_TYP[cmd]) { text = SYMBOL_TYP[cmd]; raw = true; if (inMath) text = text.replace(/^\$|\$$/g, ''); }
+          else { const { mathToTypst } = await import('./tex-to-typst'); text = mathToTypst(cmd.replace(CUR, 'QQCURQQ')).trim().replace(/QQCURQQ|"QQCURQQ"|upright\(Q Q C U R Q Q\)/, CUR); }
+        } else {
+          // Inside \ce{…} already: insert the chemistry without another \ce.
+          if (raw && /\\ce\{[^{}]*$/.test(ctx)) text = cmd.replace(/^\\ce\{([\s\S]*)\}$/, '$1');
           if (/\\[a-zA-Z]+$/.test(text) && inMath) text += ' ';
-          if (SYMBOL_PKG[cmd]) this.ensurePackage(SYMBOL_PKG[cmd]);
         }
-        const wrapped = inMath ? text : `$${text}$`;
-        const at = hole >= 0 ? hole + (inMath ? 0 : 1) : wrapped.length;
+        let wrapped = inMath || raw ? text : `$${text}$`;
+        let at = wrapped.indexOf(CUR);
+        if (at >= 0) wrapped = wrapped.replace(CUR, '');
+        else if (L === 'tex') {
+          // Otherwise the first empty {} or [] (or the inside of a pair of delimiters).
+          const hole = wrapped.search(/\{\}|\[\]|\(\s+\\right|\[\s+\\right|\\lvert \\|\\lVert \\|\\lfloor \\|\\lceil \\|\{pmatrix\}\s/);
+          at = hole >= 0 ? hole + wrapped.slice(hole).match(/^(\{|\[|\(\s|\[\s|\\lvert |\\lVert |\\lfloor |\\lceil |\{pmatrix\}\s)/)![0].length : wrapped.length;
+        } else at = wrapped.length;
         this.editor.replaceRange(pos, pos, wrapped, [at, at]);
+        // The package last: adding it first would move the text under the cursor position we computed.
+        const pkg = L === 'tex' ? symbolPackage(cmd) : undefined;
+        if (pkg) this.ensurePackage(pkg);
       };
-      const tile = (x: (typeof all)[number]) => h('button', { class: 'sym-tile', title: `${x.cmd}${SYMBOL_WORDS[x.cmd] ? ' — ' + SYMBOL_WORDS[x.cmd] : ''}${SYMBOL_PKG[x.cmd] && L === 'tex' ? ` (needs ${SYMBOL_PKG[x.cmd]})` : ''}`, onclick: () => insert(x.cmd) },
-        h('span', { class: 'sym-ch' }, x.ch), h('span', { class: 'sym-cmd' }, x.cmd.replace(/\{\}|\[\]/g, '').replace(/\\begin\{(\w+)\}.*/, '$1')));
+      const tile = (x: (typeof all)[number]) => h('button', { class: 'sym-tile', title: `${x.cmd.replace('‸', '')}${SYMBOL_WORDS[x.cmd] ? ' — ' + SYMBOL_WORDS[x.cmd] : ''}${symbolPackage(x.cmd) && L === 'tex' ? ` (needs ${symbolPackage(x.cmd)})` : ''}`, onclick: () => insert(x.cmd) },
+        h('span', { class: 'sym-ch' }, x.ch), h('span', { class: 'sym-cmd' }, x.cmd.replace('‸', '').replace(/\{\}|\[\]/g, '').replace(/\\begin\{(\w+)\}.*/, '$1').slice(0, 22)));
       let shown: typeof all = [];
       const render = () => {
         const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -1275,6 +1290,7 @@ export class App {
       case 'cite': this.citePicker(); break;
       case 'ref': this.refPicker(); break;
       case 'symbols': this.symbolPalette(); break;
+      case 'mathEditor': this.editMath(); break;
       case 'link': this.linkDialog(); break;
       case 'footnote': ed.wrap(typ ? '#footnote[' : '\\footnote{', typ ? ']' : '}'); break;
       case 'quote': blk(typ ? '#quote(block: true)[\n  |\n]' : '\\begin{quote}\n  |\n\\end{quote}'); break;
@@ -1298,6 +1314,63 @@ export class App {
   }
 
   /** Insert text on its own line(s) at the cursor; `select` picks a range inside it afterwards. */
+  /** Equation editor for the formula at the cursor, or for a new one (Alt+=, ✎ Edit, √x). */
+  private async editMath() {
+    const L = this.editor.lang;
+    if (!L) return toast('The equation editor works in .tex and .typ files', 'info');
+    const at = this.editor.mathAtCursor(), path = this.current;
+    const conv = L === 'typ' ? { ...(await import('./tex-to-typst')), ...(await import('tex2typst')) } : null;
+    const box = at ? this.editor.boxOf(at.from, at.to) : this.editor.boxOf(this.editor.cursor, this.editor.cursor);
+    if (!box) return;
+    // What the equation editor gets: plain maths without labels, comments or alignment environments.
+    let latex = '', wrapped = '';
+    let labels: string[] = [];
+    if (at && L === 'tex') {
+      labels = [...at.body.matchAll(/\\(label\{[^}]*\}|nonumber|notag)/g)].map((m) => m[0]);
+      const body = at.body.replace(/\\(label\{[^}]*\}|nonumber|notag)/g, '').replace(/(^|[^\\])%[^\n]*/g, '$1').trim();
+      const base = at.env.replace('*', '');
+      wrapped = /^(align|flalign|eqnarray)$/.test(base) ? 'aligned' : /^(gather|multline)$/.test(base) ? 'gathered' : '';
+      latex = wrapped ? `\\begin{${wrapped}}${body}\\end{${wrapped}}` : body;
+    } else if (at) {
+      try { latex = conv!.typst2tex(at.body.trim()); } catch { return toast('This Typst formula uses something the equation editor can’t read; edit it in the source.', 'info'); }
+    } else {
+      const sel = this.editor.selectionText();
+      if (L === 'typ' && sel) { try { latex = conv!.typst2tex(sel); } catch { latex = ''; } } else latex = sel;
+    }
+    const before = latex.trim();
+    const { openMathEditor } = await import('./mathedit');
+    await openMathEditor({
+      latex, display: at ? at.display : false, near: box, chooseDisplay: !at,
+      onDone: (out, display) => {
+        if (this.current !== path) return;
+        if (at && out === before) return;
+        if (!out && !at) return;
+        let body = out;
+        const sel = this.editor.selectionRange();
+        if (L === 'tex') {
+          if (wrapped) {
+            const m = new RegExp(`^\\\\begin\\{${wrapped}\\}([\\s\\S]*)\\\\end\\{${wrapped}\\}$`).exec(body);
+            if (m) body = m[1].trim().replace(/\s*\\\\\s*/g, ' \\\\\n');
+          }
+          if (at) {
+            // Keep the source's own layout: a formula on its own lines stays on its own lines.
+            const lead = /^\s*/.exec(at.body)![0], trail = /\s*$/.exec(at.body)![0];
+            const ind = /\n([ \t]*)$/.exec(lead)?.[1] ?? '';
+            const text = (ind ? body.replace(/\n/g, '\n' + ind) : body) + (labels.length ? ' ' + labels.join(' ') : '');
+            this.editor.replaceRange(at.innerFrom, at.innerTo, lead + text + trail);
+          } else if (display) this.insertBlock(`\\begin{equation}\n  ${body}\n\\end{equation}`);
+          else this.editor.replaceRange(sel.from, sel.to, `$${body}$`);
+        } else {
+          const typ = conv!.mathToTypst(body);
+          if (at) this.editor.replaceRange(at.innerFrom, at.innerTo, at.display ? ` ${typ} ` : typ);
+          else if (display) this.insertBlock(`$ ${typ} $`);
+          else this.editor.replaceRange(sel.from, sel.to, `$${typ}$`);
+        }
+      },
+      onClose: () => this.editor.focus(),
+    });
+  }
+
   private insertBlock(text: string, select?: [number, number]) {
     const doc = this.editor.doc, pos = this.editor.cursor;
     const ls = doc.lastIndexOf('\n', pos - 1) + 1, le = doc.indexOf('\n', pos) < 0 ? doc.length : doc.indexOf('\n', pos);

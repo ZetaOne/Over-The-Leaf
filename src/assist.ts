@@ -71,20 +71,38 @@ export function mathSpanAt(state: EditorState, pos: number): MathSpan | null {
 }
 
 /** Shows the rendered maths just above the formula while the cursor is inside its source. */
-export function mathPreview(): Extension {
+export function mathPreview(onEdit?: () => void): Extension {
   const field = StateField.define<Tooltip | null>({
-    create: (st) => previewFor(st),
-    update: (v, tr) => (tr.docChanged || tr.selection ? previewFor(tr.state) : v),
+    create: (st) => previewFor(st, onEdit),
+    update: (v, tr) => (tr.docChanged || tr.selection ? previewFor(tr.state, onEdit) : v),
     provide: (f) => showTooltip.from(f),
   });
   return [field, EditorView.baseTheme({
     '.cm-tooltip.cm-math-preview': { padding: '6px 12px', maxWidth: 'min(640px, 90vw)', overflowX: 'auto', borderRadius: '6px', boxShadow: '0 4px 14px rgba(0,0,0,.16)' },
     '.cm-math-preview .katex-display': { margin: '2px 0' },
     '.cm-math-preview-hint': { font: '10px var(--font-ui, system-ui, sans-serif)', opacity: '0.55', marginTop: '2px', textAlign: 'right' },
+    '.cm-math-preview': { position: 'relative' },
+    '.cm-math-edit': { position: 'absolute', top: '2px', right: '4px', border: 'none', background: 'none', cursor: 'pointer', opacity: '0.55', font: '11px var(--font-ui, system-ui, sans-serif)', color: 'inherit', padding: '1px 4px', borderRadius: '4px' },
+    '.cm-math-edit:hover': { opacity: '1', background: 'color-mix(in srgb, currentColor 10%, transparent)' },
+    '.cm-math-preview:has(.cm-math-edit)': { paddingRight: '52px' },
   })];
 }
 
-function previewFor(st: EditorState): Tooltip | null {
+/** The small "✎ Edit" button that opens the equation editor. */
+function editButton(onEdit?: () => void): HTMLElement[] {
+  if (!onEdit) return [];
+  const b = document.createElement('button');
+  b.className = 'cm-math-edit';
+  b.textContent = '✎ Edit';
+  b.title = `Edit in the equation editor (${keyLabel('Alt-=')})`;
+  b.dataset.coach = 'mathEditor';
+  // Open on click (after the mouse is released), so nothing takes the focus back from the editor panel.
+  b.onmousedown = (e) => { e.preventDefault(); e.stopPropagation(); };
+  b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); onEdit(); };
+  return [b];
+}
+
+function previewFor(st: EditorState, onEdit?: () => void): Tooltip | null {
   const sel = st.selection.main;
   if (st.selection.ranges.length > 1) return null;
   const m = mathSpanAt(st, sel.head);
@@ -100,7 +118,7 @@ function previewFor(st: EditorState): Tooltip | null {
       dom.className = 'cm-math-preview';
       const out = document.createElement('div');
       renderMath(out, m.tex, m.display, docMacros(st.doc));
-      dom.append(out);
+      dom.append(out, ...editButton(onEdit));
       return { dom };
     },
   };
@@ -141,7 +159,7 @@ export function typMathAt(state: EditorState, pos: number): MathSpan | null {
 }
 
 /** Live preview of Typst maths, drawn by the Typst compiler. */
-export function typstMathPreview(): Extension {
+export function typstMathPreview(onEdit?: () => void): Extension {
   let last: string | null = null; // the previous image stays up (faded) while the next one compiles
   const field = StateField.define<Tooltip | null>({
     create: (st) => typPreviewFor(st),
@@ -165,7 +183,7 @@ export function typstMathPreview(): Extension {
         const status = document.createElement('div');
         status.className = 'cm-math-preview-hint';
         if (last) { img.src = last; img.style.opacity = '0.45'; } else status.textContent = 'Rendering…';
-        dom.append(img, status);
+        dom.append(img, status, ...editButton(onEdit));
         const color = cssHex(getComputedStyle(view.contentDOM).color);
         import('./typmath').then(({ typstMathImage, typPreamble }) => typstMathImage(m.tex, m.display, color, typPreamble(st.doc.toString()))).then((url) => {
           if (url) { last = url; img.src = url; img.style.opacity = ''; status.textContent = ''; }
@@ -177,6 +195,9 @@ export function typstMathPreview(): Extension {
   }
   return [field, EditorView.baseTheme({
     '.cm-tooltip.cm-math-preview': { padding: '6px 12px', maxWidth: 'min(640px, 90vw)', overflowX: 'auto', borderRadius: '6px', boxShadow: '0 4px 14px rgba(0,0,0,.16)' },
+    '.cm-math-preview': { position: 'relative' },
+    '.cm-math-edit': { position: 'absolute', top: '2px', right: '4px', border: 'none', background: 'none', cursor: 'pointer', opacity: '0.55', font: '11px var(--font-ui, system-ui, sans-serif)', color: 'inherit', padding: '1px 4px', borderRadius: '4px' },
+    '.cm-math-preview:has(.cm-math-edit)': { paddingRight: '52px' },
     '.cm-typ-preview img': { display: 'block', margin: '0 auto', maxWidth: 'none', transition: 'opacity .1s' },
     '.cm-math-preview-hint': { font: '10px var(--font-ui, system-ui, sans-serif)', opacity: '0.55', marginTop: '2px', textAlign: 'right' },
   })];
@@ -283,7 +304,8 @@ export const SLASH_ITEMS: SlashItem[] = [
   { id: 'math', label: 'Inline maths', detail: '$ … $', words: 'inline maths formula dollar' },
   { id: 'cite', label: 'Citation…', detail: '\\cite from your .bib', words: 'citation cite reference bibliography' },
   { id: 'ref', label: 'Cross-reference…', detail: '\\ref to a label', words: 'cross reference ref label figure' },
-  { id: 'symbols', label: 'Symbol…', detail: 'α ≤ → ∑', words: 'symbol greek arrow operator' },
+  { id: 'mathEditor', label: 'Equation editor…', detail: 'build maths visually', words: 'equation editor visual maths formula wysiwyg mathlive' },
+  { id: 'symbols', label: 'Symbol…', detail: 'α ≤ → ∑ ⇌ ℏ', words: 'symbol greek arrow operator chemistry physics units statistics' },
   { id: 'footnote', label: 'Footnote', detail: '\\footnote{}', words: 'footnote note' },
   { id: 'quote', label: 'Quote', detail: 'quotation block', words: 'quote blockquote quotation' },
   { id: 'code', label: 'Code block', detail: 'verbatim', words: 'code verbatim listing monospace' },

@@ -146,9 +146,22 @@ writes ordinary LaTeX (or Typst) for you:
   `Fig.~\ref{…}` and friends are written for you. Headings, captioned figures and tables, and
   equations that have no label yet are listed too: picking one adds a readable label
   (`fig:growth-curves`) and the reference in one go.
-- **Ω Symbols**: search by name or meaning (“alpha”, “less or equal”, “real numbers”,
-  “fraction”); recent symbols come first. Outside maths it wraps the symbol in `$…$`, and adds
-  `amssymb`/`amsmath` when the symbol needs them.
+- **√x Equation editor** (Alt+=, as in Word, or **✎ Edit** on the maths preview): build or edit a
+  formula visually — type “sqrt”, “alpha”, “/” for a fraction, “^” to raise — with an on-screen
+  keyboard that has Calculus, Algebra, Physics and Statistics tabs next to numbers, symbols and
+  Greek. With the cursor in maths it edits that formula (including `align`, keeping its `\label`);
+  elsewhere it makes a new one, in the text or on its own line. The result is written back as
+  ordinary LaTeX, or Typst in `.typ` files. It is [MathLive](https://github.com/arnog/mathlive)
+  (MIT), bundled and loaded on first use: it runs offline, with no account and nothing fetched.
+- **Ω Symbols**: search by name or meaning (“alpha”, “less or equal”, “derivative”, “ket”,
+  “joule”, “equilibrium”, “variance”); recent symbols come first. Besides Greek, operators,
+  relations, arrows and logic there are groups for calculus, linear algebra, probability and
+  statistics, physics (bra-ket, ℏ, ∇·, ∇×, constants), units (`\,\mathrm{m\,s^{-1}}`, °C,
+  molar…) and chemistry (`\ce{…}` formulas, reactions, equilibria, ions, isotopes, states,
+  ΔH°, pKₐ). Templates put the cursor where you type next. Outside maths it wraps the symbol in
+  `$…$`; chemistry is inserted as it is (and inside `\ce{…}` without another `\ce`). Packages are
+  added when needed (`amssymb`, `amsmath`, `mhchem`). In Typst, chemistry is written as upright
+  maths (`$"H"_2"O"$`).
 
 While you type:
 
@@ -191,7 +204,8 @@ Two buttons in the editor toolbar:
   - headings and title as headings;
   - `\textbf`, `\emph` and similar without their braces;
   - list items as bullets or numbers;
-  - maths rendered with KaTeX, using your `\newcommand` macros;
+  - maths rendered with KaTeX, using your `\newcommand` macros, and chemistry (`\ce{…}`, in maths
+    or in the text) with KaTeX's mhchem extension;
   - images from the project shown inline;
   - `\textcolor`, `{\color …}`, `\colorbox` and `\hl` in their colours (including `\definecolor`
     colours and mixes such as `blue!50!black`);
@@ -284,6 +298,7 @@ GitHub Light, Sepia and High Contrast. **◐** in the PDF toolbar gives a dark P
 | F8 / Ctrl+Shift+M | Next error / list of problems |
 | Ctrl+Shift+V | Paste as plain text |
 | `/` on an empty line | Insert menu |
+| Alt+= | Equation editor |
 | Shift+Alt+F | Format Typst code |
 
 Vim and Emacs keybindings are in Settings → Editor.
