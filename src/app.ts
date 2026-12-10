@@ -641,6 +641,8 @@ export class App {
       fmt('U', `Underline (${keyLabel('Mod-u')})`, () => this.editor.toggleFormat('underline'), 'u', 'underline'),
       fmt('T', 'Monospace / code', () => this.editor.toggleFormat('mono'), 'tt', 'mono'),
       fmt('🔗', `Link (${keyLabel('Mod-k')})`, () => this.linkDialog(), '', 'link'),
+      fmt('A', 'Text colour', () => this.colorMenu(this.fmtButtons.color), 'color', 'color'),
+      fmt('🖍', 'Highlight', () => this.highlight(), 'hl', 'highlight'),
       h('span', { class: 'vsep' }),
       fmt('•≡', `Bulleted list (${keyLabel('Mod-Shift-8')})`, () => this.editor.list('itemize'), '', 'itemize'),
       fmt('1≡', `Numbered list (${keyLabel('Mod-Shift-7')})`, () => this.editor.list('enumerate'), '', 'enumerate'),
@@ -701,6 +703,14 @@ export class App {
       labels: () => T.labels(this.fileRecord()),
       citeKeys: () => T.citeKeys(this.fileRecord()),
       files: () => [...this.files.keys()],
+      bib: () => this.bibMap(),
+      labelMap: () => this.labelMap(),
+      go: (file, at, key) => {
+        const c = this.files.get(file);
+        if (typeof c !== 'string') return;
+        if (at < 0 && key) at = Math.max(0, c.search(new RegExp(`@\\w+\\s*\\{\\s*${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*,`)));
+        this.openFile(file, c.slice(0, Math.max(0, at)).split('\n').length);
+      },
     });
     this.editor.onChange = (path, content) => { this.setFile(path, content, 'editor'); this.updateEditorStatus(); this.editsSinceCompile++; };
     this.editor.onCursor = () => { this.updateEditorStatus(); this.highlightOutline(); this.refreshFormatBar(); this.coach.refresh(); };
@@ -804,6 +814,8 @@ export class App {
       case 'settings': (window as unknown as { otlDialogs: Dialogs }).otlDialogs.settings(); break;
       case 'formatTypst': if (this.current?.endsWith('.typ')) ed.formatTypst(); else toast('Formatting is available for Typst (.typ) files', 'info'); break;
       case 'bold': case 'italic': case 'underline': case 'mono': ed.toggleFormat(a); break;
+      case 'highlight': this.highlight(); break;
+      case 'color': this.colorMenu(this.fmtButtons.color); break;
       case 'bullets': ed.list('itemize'); break;
       case 'numbers': ed.list('enumerate'); break;
       case 'toggleComment': ed.toggleLineComment(); break;
@@ -825,6 +837,10 @@ export class App {
       this.fmtButtons.typfmt?.classList.toggle('hidden', !this.current?.endsWith('.typ'));
       if (!st) return;
       for (const k of ['bold', 'italic', 'underline', 'mono'] as const) this.fmtButtons[k]?.classList.toggle('active', st[k]);
+      this.fmtButtons.highlight?.classList.toggle('active', st.hl);
+      const col = RE.TEXT_COLORS.find((c) => c[0] === st.color || c[1] === st.color);
+      this.fmtButtons.color?.style.setProperty('--swatch', col ? col[3] : st.color ? 'currentColor' : 'transparent');
+      this.fmtButtons.color?.classList.toggle('active', !!st.color);
       this.fmtButtons.itemize?.classList.toggle('active', st.list === 'itemize');
       this.fmtButtons.enumerate?.classList.toggle('active', st.list === 'enumerate');
       this.styleBtn!.firstChild!.textContent = RE.STYLE_LABEL[st.style];
@@ -1079,6 +1095,27 @@ export class App {
     input.click();
   }
 
+  // ---------- bibliography and labels, parsed once per file version ----------
+  private parsed = new Map<string, { c: string; bib?: T.BibEntry[]; lab?: T.LabelInfo[] }>();
+  private perFile<K extends 'bib' | 'lab'>(path: string, c: string, k: K, fn: () => NonNullable<{ bib: T.BibEntry[]; lab: T.LabelInfo[] }[K]>) {
+    let e = this.parsed.get(path);
+    if (!e || e.c !== c) this.parsed.set(path, (e = { c }));
+    return (e[k] ??= fn() as never) as NonNullable<{ bib: T.BibEntry[]; lab: T.LabelInfo[] }[K]>;
+  }
+  bibMap() {
+    const m = new Map<string, T.BibEntry>();
+    for (const [p, c] of this.files) if (typeof c === 'string' && p.endsWith('.bib')) for (const e of this.perFile(p, c, 'bib', () => T.bibEntries({ [p]: c }))) if (!m.has(e.key)) m.set(e.key, e);
+    return m;
+  }
+  labelMap() {
+    const m = new Map<string, T.LabelInfo>();
+    for (const [p, c] of this.files) {
+      if (typeof c !== 'string' || !/\.(tex|typ)$/.test(p)) continue;
+      for (const l of this.perFile(p, c, 'lab', () => (p.endsWith('.typ') ? T.typLabelInfo({ [p]: c }) : T.labelInfo({ [p]: c })))) if (!m.has(l.label)) m.set(l.label, l);
+    }
+    return m;
+  }
+
   // ---------- outline ----------
   private renderOutlineSoon = debounce(() => this.renderOutline(), 500);
   private outlineItems: T.OutlineItem[] = [];
@@ -1087,10 +1124,67 @@ export class App {
     this.outlineItems = T.outline(this.fileRecord(), this.project.mainFile);
     const minLevel = Math.min(...this.outlineItems.map((i) => i.level), 9);
     this.outlineEl.replaceChildren(...(this.outlineItems.length ? this.outlineItems.map((it, idx) =>
-      h('div', { class: 'outline-item', 'data-idx': idx, style: `padding-left:${8 + (it.level - minLevel) * 12}px`, title: `${it.file}:${it.line}`, onclick: () => this.openFile(it.file, it.line) }, it.title || '(untitled)'))
+      h('div', {
+        class: 'outline-item', 'data-idx': idx, style: `padding-left:${8 + (it.level - minLevel) * 12}px`, title: `${it.file}:${it.line} — drag to move this section`, draggable: 'true',
+        onclick: () => this.openFile(it.file, it.line),
+        ondragstart: (e: DragEvent) => { e.dataTransfer!.setData('application/x-otl-section', String(idx)); e.dataTransfer!.effectAllowed = 'move'; (e.currentTarget as HTMLElement).classList.add('dragging'); },
+        ondragend: (e: DragEvent) => { (e.currentTarget as HTMLElement).classList.remove('dragging'); this.outlineEl.querySelectorAll('.drop-before,.drop-after').forEach((x) => x.classList.remove('drop-before', 'drop-after')); },
+        ondragover: (e: DragEvent) => {
+          if (!e.dataTransfer?.types.includes('application/x-otl-section')) return;
+          e.preventDefault();
+          const el = e.currentTarget as HTMLElement, r = el.getBoundingClientRect(), after = e.clientY > r.top + r.height / 2;
+          this.outlineEl.querySelectorAll('.drop-before,.drop-after').forEach((x) => x !== el && x.classList.remove('drop-before', 'drop-after'));
+          el.classList.toggle('drop-before', !after); el.classList.toggle('drop-after', after);
+        },
+        ondragleave: (e: DragEvent) => (e.currentTarget as HTMLElement).classList.remove('drop-before', 'drop-after'),
+        ondrop: (e: DragEvent) => {
+          const src = Number(e.dataTransfer?.getData('application/x-otl-section'));
+          const el = e.currentTarget as HTMLElement, after = el.classList.contains('drop-after');
+          el.classList.remove('drop-before', 'drop-after');
+          if (Number.isNaN(src)) return;
+          e.preventDefault();
+          this.moveSection(src, idx, after);
+        },
+      }, it.title || '(untitled)'))
       : [h('div', { class: 'muted small', style: 'padding:6px 10px' }, 'No sections yet')]));
     this.highlightOutline();
   }
+  /** Line range [start, end) (1-based) of outline item i: up to the next heading of the same or a higher level. */
+  private sectionLines(i: number): [number, number] {
+    const it = this.outlineItems[i];
+    const lines = (this.files.get(it.file) as string).split('\n');
+    let end = lines.length + 1;
+    for (const o of this.outlineItems.slice(i + 1)) if (o.file === it.file && o.line > it.line && o.level <= it.level) { end = o.line; break; }
+    const stop = it.file.endsWith('.typ') ? /^\s*#bibliography\(/ : /^\s*\\(end\{document\}|appendix\b|bibliography\{|printbibliography|bibliographystyle\{)/;
+    let last = end === lines.length + 1;
+    for (let n = it.line + 1; n < end; n++) if (stop.test(lines[n - 1])) { end = n; last = true; break; }
+    // Blank lines before \end{document} or the end of the file stay where they are.
+    if (last) while (end - 1 > it.line && !lines[end - 2].trim()) end--;
+    return [it.line, end];
+  }
+
+  /** Drag a section in the outline: it moves with all its text and subsections. */
+  private moveSection(src: number, dst: number, after: boolean) {
+    const a = this.outlineItems[src], b = this.outlineItems[dst];
+    if (!a || !b || src === dst) return;
+    if (a.file !== b.file) return toast('Sections can be moved within one file; drag the file’s \\input line to move a whole file.', 'info');
+    const [s0, s1] = this.sectionLines(src);
+    let target = after ? this.sectionLines(dst)[1] : b.line;
+    if (target > s0 && target < s1) return toast('A section can’t be moved inside itself.', 'info');
+    if (target === s0 || target === s1) return;
+    const text = this.files.get(a.file) as string;
+    const lines = text.split('\n');
+    const off = (n: number) => (n > lines.length ? text.length : lines.slice(0, n - 1).join('\n').length + (n > 1 ? 1 : 0));
+    let from = off(s0);
+    const to = off(s1), at = off(target);
+    let block = text.slice(from, to);
+    // The last section of a file with no final newline: give it one, and take the newline before it instead.
+    if (!block.endsWith('\n') && from > 0) { block += '\n'; from -= 1; }
+    if (at === text.length && !text.endsWith('\n')) block = '\n' + block.replace(/\n$/, '');
+    const go = () => { this.editor.moveBlock(from, to, at, block); this.renderOutline(); toast(`Moved “${a.title}”. ${keyLabel('Mod-z')} undoes it.`, 'info'); };
+    if (this.current !== a.file) { this.openFile(a.file); setTimeout(go, 50); } else go();
+  }
+
   private highlightOutline() {
     if (!this.current || !this.outlineEl) return;
     const line = this.editor.cursorLine();
@@ -1227,6 +1321,29 @@ export class App {
     if (mainPath === this.current) this.editor.insertAt(at, line);
     else this.setFile(mainPath, main.slice(0, at) + line + main.slice(at), 'ui');
     toast(`Added \\usepackage{${pkg}} to ${mainPath}`, 'info');
+  }
+
+  /** Text colour menu (Word's "A" button). */
+  private colorMenu(anchor?: HTMLElement) {
+    const L = this.editor.lang;
+    if (!L || !anchor) return toast('Colours can be used in .tex and .typ files', 'info');
+    const cur = this.editor.formatState()?.color || '';
+    menu(anchor, [
+      { label: 'Automatic (no colour)', checked: !cur, onClick: () => this.editor.textColor(null) },
+      '-',
+      ...RE.TEXT_COLORS.map(([tex, typ, label, css]) => ({
+        label, swatch: css, checked: cur === (L === 'tex' ? tex : typ),
+        onClick: () => { this.editor.textColor(L === 'tex' ? tex : typ); if (L === 'tex') this.ensurePackage('xcolor'); },
+      })),
+    ]);
+  }
+
+  private highlight() {
+    const L = this.editor.lang;
+    if (!L) return toast('Highlighting can be used in .tex and .typ files', 'info');
+    const on = this.editor.formatState()?.hl;
+    this.editor.toggleHighlight();
+    if (L === 'tex' && !on) { this.ensurePackage('xcolor'); this.ensurePackage('soul'); }
   }
 
   private linkDialog() {
@@ -1449,8 +1566,84 @@ export class App {
     };
     draw();
     const addCol = () => { sync(); t.cols.push('l'); for (const r of t.rows) { r.cells.push(''); r.spans.push(1); } draw(); };
+    // ---- per-cell formatting and merging (the cell last focused) ----
+    let focus: { r: number; c: number } | null = null;
+    grid.addEventListener('focusin', (e) => { const i = e.target as HTMLElement; if (i.dataset.r) focus = { r: +i.dataset.r, c: +i.dataset.c! }; });
+    const typ = L === 'typ';
+    /** A cell's text split into a merge wrapper and its content. */
+    const parts = (text: string) => {
+      const m = typ ? null : /^(\\multicolumn\{\d+\}\{[^}]*\}\{|\\multirow\{\d+\}\{[^}]*\}\{)([\s\S]*)\}$/.exec(text.trim());
+      return m ? { pre: m[1], inner: m[2], post: '}' } : { pre: '', inner: text.trim(), post: '' };
+    };
+    const refocus = (r: number, c: number) => setTimeout(() => (grid.querySelector(`input[data-r="${r}"][data-c="${c}"]`) as HTMLInputElement | null)?.focus(), 0);
+    const cellFmt = (kind: 'b' | 'i') => {
+      if (!focus) return toast('Click a cell first', 'info');
+      sync();
+      const row = t.rows[focus.r], p = parts(row.cells[focus.c] ?? '');
+      const [o, c] = typ ? (kind === 'b' ? ['*', '*'] : ['_', '_']) : kind === 'b' ? ['\\textbf{', '}'] : ['\\textit{', '}'];
+      const on = p.inner.startsWith(o) && p.inner.endsWith(c) && p.inner.length >= o.length + c.length;
+      const inner = on ? p.inner.slice(o.length, p.inner.length - c.length) : p.inner ? o + p.inner + c : '';
+      row.cells[focus.c] = p.pre + inner + p.post;
+      draw(); refocus(focus.r, focus.c);
+    };
+    /** Grid column where cell i of row r starts. */
+    const colOf = (r: RE.TableRow, i: number) => r.spans.slice(0, i).reduce((a, b) => a + b, 0);
+    const mergeRight = () => {
+      if (!focus) return toast('Click a cell first', 'info');
+      sync();
+      const row = t.rows[focus.r], i = focus.c;
+      if (i + 1 >= row.cells.length) return toast('There is no cell to the right to merge with', 'info');
+      const a = parts(row.cells[i]), b = parts(row.cells[i + 1]);
+      if (/multirow/.test(a.pre + b.pre)) return toast('Split the cells merged downwards first', 'info');
+      const span = row.spans[i] + row.spans[i + 1];
+      const inner = [a.inner, b.inner].filter(Boolean).join(' ');
+      row.cells.splice(i, 2, typ ? inner : `\\multicolumn{${span}}{c}{${inner}}`);
+      row.spans.splice(i, 2, span);
+      t.merged = true;
+      draw(); refocus(focus.r, i);
+    };
+    const mergeDown = () => {
+      if (!focus) return toast('Click a cell first', 'info');
+      if (typ) return toast('Merging down isn’t available for Typst tables in the grid yet; use table.cell(rowspan: …) in the source', 'info');
+      sync();
+      const row = t.rows[focus.r], col = colOf(row, focus.c);
+      const p = parts(row.cells[focus.c]);
+      const cur = /^\\multirow\{(\d+)\}/.exec(p.pre), n = (cur ? +cur[1] : 1) + 1;
+      const below = t.rows[focus.r + n - 1];
+      if (!below) return toast('There is no row below to merge with', 'info');
+      const bi = below.cells.findIndex((_, k) => colOf(below, k) === col);
+      if (bi < 0 || below.spans[bi] !== row.spans[focus.c]) return toast('The cell below has a different width', 'info');
+      const extra = parts(below.cells[bi]).inner;
+      below.cells[bi] = '';
+      const inner = [p.inner, extra].filter(Boolean).join(' ');
+      row.cells[focus.c] = row.spans[focus.c] > 1 ? `\\multicolumn{${row.spans[focus.c]}}{c}{\\multirow{${n}}{*}{${inner}}}` : `\\multirow{${n}}{*}{${inner}}`;
+      t.merged = true; needsMultirow = true;
+      draw(); refocus(focus.r, focus.c);
+    };
+    const split = () => {
+      if (!focus) return toast('Click a cell first', 'info');
+      sync();
+      const row = t.rows[focus.r], i = focus.c;
+      let text = row.cells[i] ?? '';
+      const span = row.spans[i];
+      for (let k = 0; k < 2 && parts(text).pre; k++) text = parts(text).inner;
+      if (span === 1 && text === row.cells[i]) return toast('This cell isn’t merged', 'info');
+      row.cells.splice(i, 1, text, ...Array(span - 1).fill(''));
+      row.spans.splice(i, 1, ...Array(span).fill(1));
+      draw(); refocus(focus.r, i);
+    };
+    let needsMultirow = false;
+    const cellBar = h('div', { class: 'row tbl-cellbar', style: 'gap:6px;margin:0 0 6px' },
+      h('span', { class: 'small muted' }, 'Cell:'),
+      h('button', { class: 'btn small-btn', title: 'Bold cell', onmousedown: (e: Event) => e.preventDefault(), onclick: () => cellFmt('b') }, h('b', null, 'B')),
+      h('button', { class: 'btn small-btn', title: 'Italic cell', onmousedown: (e: Event) => e.preventDefault(), onclick: () => cellFmt('i') }, h('i', null, 'I')),
+      h('span', { class: 'vsep' }),
+      h('button', { class: 'btn small-btn', title: 'Merge with the cell to the right', onmousedown: (e: Event) => e.preventDefault(), onclick: mergeRight }, '⇥ Merge right'),
+      ...(typ ? [] : [h('button', { class: 'btn small-btn', title: 'Merge with the cell below (\\multirow)', onmousedown: (e: Event) => e.preventDefault(), onclick: mergeDown }, '⤓ Merge down')]),
+      h('button', { class: 'btn small-btn', title: 'Undo merging for this cell', onmousedown: (e: Event) => e.preventDefault(), onclick: split }, 'Split'));
     const editing = !!(found || typFound);
     const m = modal(editing ? 'Edit table' : 'Insert table', h('div', null,
+      cellBar,
       h('div', { class: 'tbl-scroll' }, grid),
       h('div', { class: 'row', style: 'margin:8px 0 4px;gap:8px' },
         h('button', { class: 'btn', onclick: () => addRow(t.rows.length) }, '＋ Row'),
@@ -1472,11 +1665,15 @@ export class App {
           this.insertBlock(`#figure(\n  ${RE.typstTable(t, b)},\n  caption: [${cap.value}],\n) <${label.value}>`);
           return;
         }
-        if (b === 'booktabs') this.ensurePackage('booktabs');
-        if (found) { this.editor.replaceRange(found.from, found.to, RE.serializeTable(t, b)); return; }
+        // Packages after the table is written: adding one first would shift the table's position.
+        const pkgs = () => {
+          if (b === 'booktabs') this.ensurePackage('booktabs');
+          if (needsMultirow || t.rows.some((r) => r.cells.some((c) => /\\multirow\{/.test(c)))) this.ensurePackage('multirow');
+        };
+        if (found) { this.editor.replaceRange(found.from, found.to, RE.serializeTable(t, b)); pkgs(); return; }
         const body = RE.serializeTable({ ...t, indent: '  ' }, b);
         const text = `\\begin{table}[htbp]\n  \\centering\n  ${body}\n  \\caption{${cap.value}}\n  \\label{${label.value}}\n\\end{table}`;
-        this.insertBlock(text);
+        this.insertBlock(text); pkgs();
       } },
     ], { wide: true });
     setTimeout(() => (grid.querySelector('input.tbl-cell') as HTMLInputElement | null)?.focus(), 30);
@@ -1542,28 +1739,45 @@ export class App {
       text: (e) => `${e.key} ${e.author} ${e.title} ${e.year} ${e.venue}`,
       render: (e) => [h('div', { class: 'pick-title' }, e.title || e.key), h('div', { class: 'pick-meta' }, [e.author, e.year, e.venue].filter(Boolean).join(' · '), h('code', null, e.key))],
       onPick: (sel) => insert(sel.map((e) => e.key)),
-      empty: h('div', { class: 'muted', style: 'padding:12px' }, entries.length ? 'Nothing matches.' : 'No bibliography yet. Paste a BibTeX entry (from Google Scholar, Zotero, Mendeley or doi.org) to add your first reference.'),
-      footer: (close) => h('button', { class: 'btn', onclick: () => { close(); this.addBibEntry(); } }, '＋ Paste a BibTeX entry…'),
+      empty: h('div', { class: 'muted', style: 'padding:12px' }, entries.length ? 'Nothing matches.' : 'No bibliography yet. Add a reference by DOI, arXiv ID or BibTeX to start one.'),
+      footer: (close) => h('button', { class: 'btn', onclick: () => { close(); this.addBibEntry(); } }, '＋ Add by DOI, arXiv ID or BibTeX…'),
     });
   }
 
   /** Paste a BibTeX entry: it goes into the project's .bib file (created if needed) and is cited. */
   private addBibEntry() {
-    const ta = h('textarea', { class: 'input', rows: 9, placeholder: '@article{smith2024,\n  author = {Smith, Jane and Doe, John},\n  title = {…},\n  journal = {…},\n  year = {2024},\n}', style: 'font-family:var(--font-mono, monospace);font-size:12px' });
-    modal('Add a reference', h('div', null,
-      h('div', { class: 'small muted', style: 'margin-bottom:6px' }, 'Google Scholar: click “Cite” → “BibTeX”. Zotero/Mendeley: export as BibTeX. doi.org: request the citation as BibTeX.'), ta), [
+    const ta = h('textarea', { class: 'input', rows: 9, placeholder: '10.1038/s41586-020-2649-2   or   arXiv:2101.00001   or\n\n@article{smith2024,\n  author = {Smith, Jane and Doe, John},\n  title = {…},\n  journal = {…},\n  year = {2024},\n}', style: 'font-family:var(--font-mono, monospace);font-size:12px' });
+    const status = h('div', { class: 'small muted', style: 'min-height:1.4em;margin-top:4px' });
+    const add = (text: string) => {
+      const m = /@(\w+)\s*\{\s*([^,\s]+)\s*,/.exec(text);
+      if (!m) { toast('That doesn’t look like a BibTeX entry, DOI or arXiv ID', 'error'); return false; }
+      const bibs = [...this.files.keys()].filter((p) => p.endsWith('.bib'));
+      const target = bibs[0] || 'references.bib';
+      const old = (this.files.get(target) as string) || '';
+      const doi = /doi\s*=\s*[{"]([^}"]+)/i.exec(text)?.[1];
+      const same = doi ? T.bibEntries({ [target]: old }).find((e) => e.doi.toLowerCase() === doi.toLowerCase()) : null;
+      if (same) { toast(`That paper is already in ${target} as ${same.key}; citing it`, 'info'); this.citePicker(same.key); return true; }
+      if (new RegExp(`@\\w+\\s*\\{\\s*${m[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*,`).test(old)) toast(`${m[2]} is already in ${target}; citing it`, 'info');
+      else this.setFile(target, (old.trim() ? old.replace(/\s*$/, '\n\n') : '') + text + '\n', 'ui');
+      this.ensureBibliography(target);
+      this.citePicker(m[2]);
+      return true;
+    };
+    const dlg = modal('Add a reference', h('div', null,
+      h('div', { class: 'small muted', style: 'margin-bottom:6px' }, 'Paste a DOI, a doi.org link or an arXiv ID and it is looked up for you; or paste BibTeX (Google Scholar: “Cite” → “BibTeX”; Zotero/Mendeley: export as BibTeX).'), ta, status), [
       { label: 'Cancel' },
       { label: 'Add and cite', primary: true, onClick: () => {
         const text = ta.value.trim();
-        const m = /@(\w+)\s*\{\s*([^,\s]+)\s*,/.exec(text);
-        if (!m) { toast('That doesn’t look like a BibTeX entry (it should start with @article{key, …)', 'error'); return false; }
-        const bibs = [...this.files.keys()].filter((p) => p.endsWith('.bib'));
-        const target = bibs[0] || 'references.bib';
-        const old = (this.files.get(target) as string) || '';
-        if (new RegExp(`@\\w+\\s*\\{\\s*${m[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*,`).test(old)) toast(`${m[2]} is already in ${target}; citing it`, 'info');
-        else this.setFile(target, (old.trim() ? old.replace(/\s*$/, '\n\n') : '') + text + '\n', 'ui');
-        this.ensureBibliography(target);
-        this.citePicker(m[2]);
+        import('./doi').then(async ({ findDoi, bibtexForDoi, tidyBibtex }) => {
+          const doi = findDoi(text);
+          if (!doi) { if (add(/^@\w+\s*\{[^\n]*,\s*\w+\s*=/.test(text) && !text.includes('\n  ') ? tidyBibtex(text) : text)) dlg.close(); return; }
+          status.textContent = `Looking up ${doi}…`;
+          const bib = await bibtexForDoi(doi);
+          if (!bib) { status.textContent = `Couldn’t find ${doi} at Crossref or doi.org. Check it, or paste the BibTeX instead.`; return; }
+          dlg.close();
+          add(bib);
+        }).catch(() => { status.textContent = 'Lookup failed (offline?). Paste the BibTeX instead.'; });
+        return false;
       } },
     ]);
     setTimeout(() => ta.focus(), 30);
@@ -1590,7 +1804,7 @@ export class App {
   private refPicker() {
     const L = this.editor.lang;
     if (!L) return toast('Cross-references can be added in .tex and .typ files', 'info');
-    const info: T.LabelInfo[] = L === 'typ' ? T.labels(this.fileRecord()).map((l) => ({ label: l, kind: 'other' as const, text: '', file: '' })) : T.labelInfo(this.fileRecord());
+    const info: T.LabelInfo[] = L === 'typ' ? T.typLabelInfo(this.fileRecord()) : T.labelInfo(this.fileRecord());
     // Headings, captioned figures/tables and equations without a label: picking one adds the label too.
     type Item = T.LabelInfo & { add?: T.Unlabelled };
     const items: Item[] = [...info, ...(L === 'tex' ? T.unlabelled(this.fileRecord()).map((u) => ({ label: '', kind: u.kind, text: u.text, file: u.file, add: u })) : [])];

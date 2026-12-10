@@ -82,14 +82,14 @@ export function toast(msg: string, kind: 'info' | 'error' | 'success' = 'info', 
   setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, ms);
 }
 
-export function menu(anchor: HTMLElement, items: ({ label: string; onClick: () => void; checked?: boolean; danger?: boolean; disabled?: boolean } | '-')[]) {
+export function menu(anchor: HTMLElement, items: ({ label: string; onClick: () => void; checked?: boolean; danger?: boolean; disabled?: boolean; swatch?: string } | '-')[]) {
   document.querySelectorAll('.popup-menu').forEach((m) => m.remove());
   const r = anchor.getBoundingClientRect();
   const m = h('div', { class: 'popup-menu', style: `top:${r.bottom + 4}px;left:${Math.min(r.left, window.innerWidth - 240)}px` },
     items.map((it) => it === '-' ? h('div', { class: 'sep' }) : h('button', {
       class: `${it.danger ? 'danger' : ''}`, disabled: it.disabled,
       onclick: () => { m.remove(); it.onClick(); },
-    }, h('span', { class: 'check' }, it.checked ? '✓' : ''), it.label)));
+    }, h('span', { class: 'check' }, it.checked ? '✓' : ''), it.swatch ? h('span', { class: 'swatch', style: `background:${it.swatch}` }) : '', it.label)));
   document.body.appendChild(m);
   setTimeout(() => document.addEventListener('mousedown', function off(e) {
     if (!m.contains(e.target as Node)) { m.remove(); document.removeEventListener('mousedown', off); }

@@ -803,3 +803,93 @@ export function typstTableOut(t: TableModel, borders: Borders, meta?: TypTableMe
   const ind = t.indent;
   return `${meta?.hasHash ? '#' : ''}table(\n${lines.map((l) => ind + '  ' + l).join('\n')}\n${ind})`;
 }
+
+// ---------- text colour and highlight ----------
+
+/** Colours offered in the toolbar: [LaTeX (xcolor) name, Typst name, label, CSS]. */
+export const TEXT_COLORS: [string, string, string, string][] = [
+  ['red', 'red', 'Red', '#dc2626'], ['orange', 'orange', 'Orange', '#ea7a0c'], ['teal', 'green', 'Green', '#0f8a6a'],
+  ['blue', 'blue', 'Blue', '#2563eb'], ['violet', 'purple', 'Purple', '#8b3fd9'], ['gray', 'gray', 'Grey', '#6b7280'],
+];
+
+interface ColorSpan { start: number; colFrom: number; colTo: number; open: number; close: number; end: number }
+
+/** The \textcolor{c}{…} (or Typst #text(fill: c)[…]) whose text contains [from, to]. */
+function colorAt(s: string, from: number, to: number, lang: Lang): ColorSpan | null {
+  const re = lang === 'tex' ? /\\textcolor\s*(?:\[[^\]]*\])?\s*\{([^{}]*)\}\s*\{/g : /#text\(\s*fill:\s*([^()\[\]]+?)\s*\)\[/g;
+  re.lastIndex = Math.max(0, from - 4000);
+  let best: ColorSpan | null = null;
+  for (let m = re.exec(s); m && m.index <= from; m = re.exec(s)) {
+    const open = m.index + m[0].length - 1;
+    if (open + 1 > from) continue;
+    const close = lang === 'tex' ? closeBrace(s, open) : closeSquare(s, open);
+    const colFrom = m.index + m[0].indexOf(m[1], lang === 'tex' ? 10 : 6);
+    if (close >= to) best = { start: m.index, colFrom, colTo: colFrom + m[1].length, open, close, end: close + 1 };
+  }
+  return best;
+}
+
+function closeSquare(s: string, open: number): number {
+  let d = 0;
+  for (let i = open; i < s.length; i++) {
+    if (s[i] === '\\') { i++; continue; }
+    if (s[i] === '[') d++; else if (s[i] === ']' && --d === 0) return i;
+  }
+  return -1;
+}
+
+/** Name of the text colour at the cursor ('' if none). */
+export function colorActive(state: EditorState, lang: Lang): string {
+  const r = state.selection.main, s = state.doc.toString();
+  const c = colorAt(s, r.from, r.to, lang);
+  return c ? s.slice(c.colFrom, c.colTo) : '';
+}
+
+/** Colour the selection (or change/remove the colour around it). color null = automatic (remove). */
+export function setTextColor(view: EditorView, lang: Lang, color: string | null): boolean {
+  const s = view.state.doc.toString();
+  view.dispatch(view.state.changeByRange((r) => {
+    const c = colorAt(s, r.from, r.to, lang);
+    if (c && color) return { changes: { from: c.colFrom, to: c.colTo, insert: color }, range: EditorSelection.range(r.from + color.length - (c.colTo - c.colFrom), r.to + color.length - (c.colTo - c.colFrom)) };
+    if (c) {
+      const d = c.open + 1 - c.start;
+      return { changes: [{ from: c.start, to: c.open + 1 }, { from: c.close, to: c.end }], range: EditorSelection.range(Math.max(c.start, r.from - d), Math.max(c.start, Math.min(r.to, c.close) - d)) };
+    }
+    if (!color) return { range: r };
+    const before = lang === 'tex' ? `\\textcolor{${color}}{` : `#text(fill: ${color})[`;
+    return { changes: [{ from: r.from, insert: before }, { from: r.to, insert: lang === 'tex' ? '}' : ']' }], range: EditorSelection.range(r.from + before.length, r.to + before.length) };
+  }), { scrollIntoView: true, userEvent: 'input.format' });
+  return true;
+}
+
+export function highlightActive(state: EditorState, lang: Lang): boolean {
+  const r = state.selection.main, s = state.doc.toString();
+  if (lang === 'tex') return !!enclosingCmd(s, r.from, r.to, ['hl']);
+  return !!typHighlight(s, r.from, r.to);
+}
+
+function typHighlight(s: string, from: number, to: number): { start: number; open: number; close: number } | null {
+  let best: { start: number; open: number; close: number } | null = null;
+  for (const m of s.slice(0, from).matchAll(/#highlight(\([^()]*\))?\[/g)) {
+    const open = m.index! + m[0].length - 1, close = closeSquare(s, open);
+    if (close >= to) best = { start: m.index!, open, close };
+  }
+  return best;
+}
+
+/** Highlighter pen: \hl{…} (soul) or #highlight[…]; again to remove. */
+export function toggleHighlight(view: EditorView, lang: Lang): boolean {
+  const s = view.state.doc.toString();
+  view.dispatch(view.state.changeByRange((r) => {
+    const w = lang === 'tex' ? enclosingCmd(s, r.from, r.to, ['hl']) : null;
+    const t = lang === 'typ' ? typHighlight(s, r.from, r.to) : null;
+    const span = w ? { start: w.start, open: w.inner - 1, close: w.close } : t;
+    if (span) {
+      const d = span.open + 1 - span.start;
+      return { changes: [{ from: span.start, to: span.open + 1 }, { from: span.close, to: span.close + 1 }], range: EditorSelection.range(Math.max(span.start, r.from - d), Math.max(span.start, Math.min(r.to, span.close) - d)) };
+    }
+    const before = lang === 'tex' ? '\\hl{' : '#highlight[';
+    return { changes: [{ from: r.from, insert: before }, { from: r.to, insert: lang === 'tex' ? '}' : ']' }], range: EditorSelection.range(r.from + before.length, r.to + before.length) };
+  }), { scrollIntoView: true, userEvent: 'input.format' });
+  return true;
+}

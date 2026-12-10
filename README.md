@@ -119,6 +119,9 @@ writes ordinary LaTeX (or Typst) for you:
   It shows the style of the line you're on.
 - **B / I / U / T** turn bold, italic, underline and monospace on and off; the buttons light up
   when the cursor is inside formatted text. **🔗** adds or edits a link.
+- **A** colours the selected text (`\textcolor`, or `#text(fill:)` in Typst) and **🖍** highlights
+  it (`\hl`, or `#highlight`); *Automatic* or a second click removes it. `xcolor` and `soul` are
+  added when needed.
 - **Bulleted and numbered lists** are made from the selected lines. Enter starts the next item;
   Enter on an empty item ends the list (or steps out of a nested one). Tab makes an item a
   sub-item of the one above and Shift+Tab moves it back out (in Typst too). Click the button
@@ -129,11 +132,16 @@ writes ordinary LaTeX (or Typst) for you:
 - **Tables**: **▦** opens a grid editor: type in cells, Tab to the next one (Tab in the last cell
   adds a row), add or delete rows and columns, choose alignment and lines (including
   publication-style *booktabs*). With the cursor in an existing table, or with **▦ Edit table**
-  in visual mode, it edits that table and keeps merged cells as written. Typst tables work the
+  in visual mode, it edits that table and keeps merged cells as written. Above the grid, **B** and
+  **I** format the cell you're in, **Merge right** and **Merge down** join cells (`\multicolumn`,
+  `\multirow`, with the `multirow` package added) and **Split** undoes it. Typst tables work the
   same way: the grid keeps the column sizes, header, `colspan` cells and settings it doesn't
   show (such as `inset`) as written.
 - **📚 Citations**: search your `.bib` by author, title or year, tick several to cite them
-  together, or paste a BibTeX entry from Google Scholar, Zotero or doi.org to add it.
+  together. To add a reference, paste a DOI, a doi.org link or an arXiv ID: it is looked up
+  (Crossref, or doi.org for DataCite DOIs such as arXiv's) and saved as tidy BibTeX with a
+  readable key (`harris2020array`). Pasted BibTeX from Google Scholar or Zotero works too, and a
+  paper that is already in the `.bib` (same DOI) is cited instead of added twice.
 - **🏷 Cross-references**: search figures, tables, equations and sections by caption or title;
   `Fig.~\ref{…}` and friends are written for you. Headings, captioned figures and tables, and
   equations that have no label yet are listed too: picking one adds a readable label
@@ -165,6 +173,13 @@ While you type:
   prose). One undo gives the plain text back; Ctrl+Shift+V always pastes plain text. LaTeX
   source copied from a page, or anything pasted inside a command's `{…}`, is pasted as it is.
 
+- **Hover cards**: rest the mouse on a `\cite`, `\ref` (or Typst `@key`) to see what it points to:
+  the paper's title, authors, journal, year and DOI link; the figure or table caption; the
+  section title; or the equation, rendered. Keys with no entry or label are flagged, and *Go to
+  it* opens the place it is defined.
+- **Move sections by dragging them in the outline**: a section moves with its text and its
+  subsections (drop on the top or bottom half of another heading); one undo puts it back.
+
 Each of these can be switched off in **⚙ Settings → Editor**.
 
 Missing packages (`graphicx`, `hyperref`, `booktabs`) and a bibliography are added to the main
@@ -178,7 +193,10 @@ Two buttons in the editor toolbar:
   - list items as bullets or numbers;
   - maths rendered with KaTeX, using your `\newcommand` macros;
   - images from the project shown inline;
-  - `\cite`, `\ref` and `\label` as small chips.
+  - `\textcolor`, `{\color …}`, `\colorbox` and `\hl` in their colours (including `\definecolor`
+    colours and mixes such as `blue!50!black`);
+  - `\cite` as *(Smith et al., 2024)* (or *Smith et al. (2024)* for `\citet`), `\ref` as
+    *→ Figure: Growth curves…*, and `\label` as a small chip; unknown keys are outlined in red.
 
   Click or move into anything and its source appears for editing.
 - **✎ Track** keeps edits as suggestions, like *Track changes* in Overleaf or Word:

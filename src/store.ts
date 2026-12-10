@@ -314,6 +314,8 @@ export interface Settings {
   mathPreview: boolean;
   /** Keep bold, links, lists, tables… when pasting from Word, Docs or web pages. */
   richPaste: boolean;
+  /** Cards on hover over \cite / \ref, and "(Smith, 2024)" citation chips in visual mode. */
+  refCards: boolean;
 }
 
 const DEFAULTS: Settings = {
@@ -351,6 +353,7 @@ const DEFAULTS: Settings = {
   selectionBar: true,
   mathPreview: true,
   richPaste: true,
+  refCards: true,
 };
 
 const SETTINGS_KEY = 'otl-settings';

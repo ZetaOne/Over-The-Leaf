@@ -72,7 +72,7 @@ export function citeKeys(files: Record<string, FileContent>): { key: string; inf
   return out;
 }
 
-export interface BibEntry { key: string; type: string; title: string; author: string; year: string; venue: string; file: string }
+export interface BibEntry { key: string; type: string; title: string; author: string; year: string; venue: string; file: string; names: string[]; doi: string; url: string }
 
 /** Strip TeX markup from a bib field for display. */
 function plainField(v: string) {
@@ -98,7 +98,9 @@ export function bibEntries(files: Record<string, FileContent>): BibEntry[] {
       const author = field('author');
       const names = author.split(/\s+and\s+/i).map((a) => (a.includes(',') ? a.split(',')[0] : a.split(' ').pop() || '').trim()).filter(Boolean);
       out.push({ key: m[2], type: m[1].toLowerCase(), title: field('title'), year: field('year') || field('date').slice(0, 4),
-        author: names.length > 2 ? `${names[0]} et al.` : names.join(' & '), venue: field('journal') || field('booktitle') || field('publisher'), file: p });
+        author: names.length > 2 ? `${names[0]} et al.` : names.join(' & '), venue: field('journal') || field('booktitle') || field('publisher'), file: p,
+        names: author.split(/\s+and\s+/i).map((a) => (a.includes(',') ? a.split(',').slice(1).join(' ').trim() + ' ' + a.split(',')[0].trim() : a).trim()).filter(Boolean),
+        doi: field('doi'), url: field('url') });
     }
   }
   return out;
@@ -118,7 +120,7 @@ function braced(s: string, re: RegExp, last: boolean): string | null {
   return s.slice(m.index! + m[0].length);
 }
 
-export interface LabelInfo { label: string; kind: 'figure' | 'table' | 'equation' | 'section' | 'other'; text: string; file: string }
+export interface LabelInfo { label: string; kind: 'figure' | 'table' | 'equation' | 'section' | 'other'; text: string; file: string; /** Equations: the maths and its environment */ tex?: string; env?: string; at?: number }
 
 /** \label{...}s with what they label: the figure/table caption, the section title or the equation. */
 export function labelInfo(files: Record<string, FileContent>): LabelInfo[] {
@@ -136,7 +138,45 @@ export function labelInfo(files: Record<string, FileContent>): LabelInfo[] {
       const kind: LabelInfo['kind'] = /figure/.test(open) ? 'figure' : open === 'table' ? 'table' : open ? 'equation' : sec ? 'section'
         : /^fig/.test(m[1]) ? 'figure' : /^tab/.test(m[1]) ? 'table' : /^eq/.test(m[1]) ? 'equation' : /^(sec|ch)/.test(m[1]) ? 'section' : 'other';
       const text = kind === 'section' && sec ? sec[2] : (kind === 'figure' || kind === 'table') && cap ? cap[1]! : kind === 'equation' ? back.split(/\\begin\{[a-z]+\*?\}/).pop()!.trim().slice(-80) : '';
-      out.push({ label: m[1], kind, text: plainField(text).slice(0, 120), file: p });
+      let tex: string | undefined, envName: string | undefined;
+      if (kind === 'equation' && open) {
+        const b = [...back.matchAll(/\\begin\{([a-z]+\*?)\}/g)].pop();
+        if (b) {
+          const start = m.index! - back.length + b.index! + b[0].length, end = c.indexOf(`\\end{${b[1]}}`, m.index!);
+          if (end > 0) { tex = c.slice(start, end); envName = b[1]; }
+        }
+      }
+      out.push({ label: m[1], kind, text: plainField(text).slice(0, 120), file: p, tex, env: envName, at: m.index });
+    }
+  }
+  return out.sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** Typst <label>s with what they label: heading, figure/table caption or equation. */
+export function typLabelInfo(files: Record<string, FileContent>): LabelInfo[] {
+  const out: LabelInfo[] = [];
+  for (const [p, c] of Object.entries(files)) {
+    if (typeof c !== 'string' || !p.endsWith('.typ')) continue;
+    for (const m of c.matchAll(/(?<![<\w])<([\w:.-]+)>(?!>)/g)) {
+      const ls = c.lastIndexOf('\n', m.index! - 1) + 1, line = c.slice(ls, m.index!);
+      const before = c.slice(Math.max(0, m.index! - 3000), m.index!).trimEnd();
+      const label = m[1];
+      const hd = /^\s*=+\s+(.*)$/.exec(line);
+      if (hd) { out.push({ label, kind: 'section', text: hd[1].replace(/[*_`]/g, '').trim(), file: p, at: m.index }); continue; }
+      if (before.endsWith('$')) {
+        const open = before.lastIndexOf('$', before.length - 2);
+        if (open >= 0) { out.push({ label, kind: 'equation', text: before.slice(open + 1, -1).trim().slice(0, 80), tex: before.slice(open + 1, -1), file: p, at: m.index }); continue; }
+      }
+      if (before.endsWith(')')) {
+        const fig = before.lastIndexOf('#figure(');
+        if (fig >= 0) {
+          const body = before.slice(fig);
+          const cap = /caption:\s*\[([\s\S]*?)\]\s*,?\s*(?:\w+\s*:|\)\s*$)/.exec(body)?.[1] || '';
+          out.push({ label, kind: /(?<![.\w])table\(/.test(body) ? 'table' : 'figure', text: cap.replace(/[*_`#]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120), file: p, at: m.index });
+          continue;
+        }
+      }
+      out.push({ label, kind: /^fig/.test(label) ? 'figure' : /^tab/.test(label) ? 'table' : /^eq/.test(label) ? 'equation' : /^(sec|ch)/.test(label) ? 'section' : 'other', text: '', file: p, at: m.index });
     }
   }
   return out.sort((a, b) => a.label.localeCompare(b.label));

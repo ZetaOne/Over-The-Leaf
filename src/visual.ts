@@ -16,6 +16,43 @@ interface Tok {
   /** Inner content range (heading, fmt, title) */
   a?: number; b?: number;
   cls?: string; level?: number; label?: string; tex?: string; path?: string; display?: boolean;
+  cmd?: string; keys?: string[]; style?: string;
+}
+
+// xcolor's base and common dvipsnames colours, as CSS.
+const XCOLOR: Record<string, string> = {
+  red: '#e00', green: '#0a0', blue: '#00e', cyan: '#0bb', magenta: '#d0d', yellow: '#dd0', black: '#000', white: '#fff',
+  gray: '#808080', darkgray: '#404040', lightgray: '#bfbfbf', brown: '#a0522d', lime: '#7c0', olive: '#808000', orange: '#f80',
+  pink: '#ff69b4', purple: '#8b008b', teal: '#008080', violet: '#7f00ff',
+  ForestGreen: '#228b22', NavyBlue: '#000080', RoyalBlue: '#4169e1', Maroon: '#800000', BrickRed: '#b6321c', Orchid: '#da70d6',
+  Emerald: '#00a99d', Goldenrod: '#daa520', Mahogany: '#a9341f', MidnightBlue: '#191970', OliveGreen: '#556b2f', Plum: '#8e4585',
+  RedOrange: '#ff5349', SkyBlue: '#87ceeb', Turquoise: '#40e0d0', Periwinkle: '#7e83c9', Gray: '#808080', Black: '#000', White: '#fff',
+};
+
+/** A CSS colour for an xcolor expression ("red", "blue!30", "red!50!black", a \definecolor name); null if unknown. */
+export function xcolorCss(expr: string, defs: Record<string, string>, model?: string): string | null {
+  const e = expr.trim();
+  if (model) {
+    const m = model.toLowerCase();
+    const n = e.split(/\s*,\s*/).map(Number);
+    if (m === 'html' && /^[0-9a-f]{6}$/i.test(e)) return '#' + e;
+    if (m === 'rgb' && n.length === 3 && n.every((x) => x >= 0 && x <= 1)) return `rgb(${n.map((x) => Math.round(x * 255)).join(',')})`;
+    if (m === 'rgb' && n.length === 3) return `rgb(${n.join(',')})`; // RGB lower-cased
+    if (m === 'gray' && n.length === 1) return `rgb(${Array(3).fill(Math.round(n[0] * 255)).join(',')})`;
+    return null;
+  }
+  const parts = e.split('!');
+  const base = (n: string) => defs[n] || XCOLOR[n] || null;
+  let col = base(parts[0]);
+  if (!col) return null;
+  for (let i = 1; i < parts.length; i += 2) {
+    const pct = Math.max(0, Math.min(100, Number(parts[i])));
+    if (Number.isNaN(pct)) return null;
+    const other = parts[i + 1] !== undefined ? base(parts[i + 1]) : '#fff';
+    if (!other) return null;
+    col = `color-mix(in srgb, ${col} ${pct}%, ${other})`;
+  }
+  return col;
 }
 
 const HEAD: Record<string, number> = { part: 0, chapter: 1, section: 2, subsection: 3, subsubsection: 4, paragraph: 5, subparagraph: 5 };
@@ -66,6 +103,9 @@ function scan(doc: Text) {
     const open = m.index! + m[0].length - 1, close = closeBrace(s, open);
     if (close > 0) macros['\\' + m[1]] = s.slice(open + 1, close);
   }
+  const colors: Record<string, string> = {};
+  for (const m of s.matchAll(/\\definecolor\s*\{([^}]+)\}\s*\{([^}]+)\}\s*\{([^}]+)\}/g)) { const c = xcolorCss(m[3], colors, m[2]); if (c) colors[m[1].trim()] = c; }
+  for (const m of s.matchAll(/\\colorlet\s*\{([^}]+)\}\s*\{([^}]+)\}/g)) { const c = xcolorCss(m[2], colors); if (c) colors[m[1].trim()] = c; }
   for (const m of s.matchAll(/\\DeclareMathOperator(\*?)\s*\{\\([A-Za-z]+)\}\s*\{([^}]*)\}/g)) macros['\\' + m[2]] = `\\operatorname${m[1]}{${m[3]}}`;
   const begin = /\\begin\{document\}/.exec(s);
   let i = begin ? begin.index + begin[0].length : 0;
@@ -154,6 +194,37 @@ function scan(doc: Text) {
         if (c2 > 0) { toks.push({ kind: 'fmt', from: i, to: c2 + 1, a: c1 + 2, b: c2, cls: 'cm-vis-url' }); i = c1 + 2; continue; }
       }
     }
+    if ((name === 'textcolor' || name === 'colorbox') && /^\s*[[{]/.test(s.slice(after, after + 3))) {
+      // \textcolor[model]{colour}{text} and \colorbox{colour}{text}
+      let j = after;
+      let model: string | undefined;
+      if (s[j] === '[') { const e = s.indexOf(']', j); model = s.slice(j + 1, e); j = e + 1; }
+      if (s[j] === '{') {
+        const c1 = closeBrace(s, j);
+        if (c1 > 0 && s[c1 + 1] === '{') {
+          const c2 = closeBrace(s, c1 + 1);
+          const css = xcolorCss(s.slice(j + 1, c1), colors, model);
+          if (c2 > 0) {
+            toks.push({ kind: 'fmt', from: i, to: c2 + 1, a: c1 + 2, b: c2, cls: name === 'colorbox' ? 'cm-vis-box' : 'cm-vis-color', style: css ? (name === 'colorbox' ? `background:${css}` : `color:${css}`) : '' });
+            i = c1 + 2; continue;
+          }
+        }
+      }
+    }
+    if (name === 'hl' && s[after] === '{') {
+      const close = closeBrace(s, after);
+      if (close > 0) { toks.push({ kind: 'fmt', from: i, to: close + 1, a: after + 1, b: close, cls: 'cm-vis-hl' }); i = after + 1; continue; }
+    }
+    if (name === 'color' && s[after] === '{' && /\{\s*$/.test(s.slice(Math.max(0, i - 20), i))) {
+      // {\color{red} text}: coloured to the end of the group
+      const c1 = closeBrace(s, after), open = s.lastIndexOf('{', i - 1), end = closeBrace(s, open);
+      const css = c1 > 0 ? xcolorCss(s.slice(after + 1, c1), colors) : null;
+      if (c1 > 0 && end > c1) {
+        const a = c1 + 1 + (/\s/.test(s[c1 + 1]) ? 1 : 0);
+        toks.push({ kind: 'fmt', from: i, to: end, a, b: end, cls: 'cm-vis-color', style: css ? `color:${css}` : '' });
+        i = c1 + 1; continue;
+      }
+    }
     if (QUIET.test(name)) {
       let j = after;
       if (s[j] === '*') j++;
@@ -173,7 +244,7 @@ function scan(doc: Text) {
         if (close > 0 && close - j < 400) {
           const keys = s.slice(j + 1, close).split(',').map((k) => k.trim()).filter(Boolean);
           const label = /ref$/.test(name) || name === 'cref' || name === 'Cref' ? `→ ${keys.join(', ')}` : `[${keys.join(', ')}]`;
-          toks.push({ kind: 'chip', from: i, to: close + 1, label, cls: /cite/.test(name) ? 'cm-vis-cite' : 'cm-vis-ref' });
+          toks.push({ kind: 'chip', from: i, to: close + 1, label, cls: /cite/.test(name) ? 'cm-vis-cite' : 'cm-vis-ref', cmd: name, keys });
           i = close + 1; continue;
         }
       }
@@ -284,7 +355,16 @@ class TableButton extends WidgetType {
 }
 
 // ---------- decorations ----------
-function build(state: EditorState, fileUrl: (p: string) => string | null, onEditTable?: (pos: number) => void): DecorationSet {
+interface VisualOpts {
+  fileUrl: (path: string) => string | null;
+  onEditTable?: (pos: number) => void;
+  /** Display text for \cite / \ref chips; null keeps the keys. */
+  cite?: (cmd: string, keys: string[]) => string | null;
+  ref?: (keys: string[]) => string | null;
+}
+
+function build(state: EditorState, opts: VisualOpts): DecorationSet {
+  const { fileUrl, onEditTable } = opts;
   const { toks, macros } = scan(state.doc);
   const sel = state.selection.ranges;
   const touched = (from: number, to: number) => sel.some((r) => r.from <= to && r.to >= from);
@@ -305,8 +385,8 @@ function build(state: EditorState, fileUrl: (p: string) => string | null, onEdit
         break;
       }
       case 'fmt':
-        if (t.b! > t.a! && t.cls) out.push(Decoration.mark({ class: t.cls }).range(t.a!, t.b!));
-        if (!raw && t.b! > t.a!) { out.push(hide.range(t.from, t.a!)); out.push(hide.range(t.b!, t.to)); }
+        if (t.b! > t.a! && t.cls) out.push(Decoration.mark({ class: t.cls, attributes: t.style ? { style: t.style } : undefined }).range(t.a!, t.b!));
+        if (!raw && t.b! > t.a!) { out.push(hide.range(t.from, t.a!)); if (t.to > t.b!) out.push(hide.range(t.b!, t.to)); }
         break;
       case 'item':
         out.push(Decoration.line({ class: 'cm-vis-li', attributes: { style: `--vis-level:${t.level || 1}` } }).range(state.doc.lineAt(t.from).from));
@@ -330,8 +410,12 @@ function build(state: EditorState, fileUrl: (p: string) => string | null, onEdit
       case 'tablebtn':
         if (onEditTable) out.push(Decoration.widget({ widget: new TableButton(t.from, onEditTable), side: 1 }).range(state.doc.lineAt(t.from).to));
         break;
-      case 'chip':
-        if (!raw) out.push(Decoration.replace({ widget: new TextWidget(t.label!, `cm-vis-chip ${t.cls}`) }).range(t.from, t.to));
+      case 'chip': {
+        if (raw) break;
+        const nice = t.keys ? (t.cls === 'cm-vis-cite' ? opts.cite?.(t.cmd!, t.keys) : opts.ref?.(t.keys)) : null;
+        out.push(Decoration.replace({ widget: new TextWidget(nice || t.label!, `cm-vis-chip ${t.cls}${t.keys && !nice && (opts.cite || opts.ref) ? ' cm-vis-unknown' : ''}`) }).range(t.from, t.to));
+        break;
+      }
         break;
     }
   }
@@ -364,6 +448,7 @@ const theme = EditorView.baseTheme({
   '.cm-vis-chip': { borderRadius: '4px', padding: '0 4px', fontSize: '0.88em', fontFamily: 'var(--font-ui, system-ui, sans-serif)' },
   '.cm-vis-cite': { background: 'color-mix(in srgb, #3b82f6 18%, transparent)' },
   '.cm-vis-ref': { background: 'color-mix(in srgb, #a855f7 18%, transparent)' },
+  '.cm-vis-unknown': { outline: '1px dashed color-mix(in srgb, #dc2626 60%, transparent)' },
   '.cm-vis-img img': { maxWidth: 'min(60%, 420px)', maxHeight: '260px', verticalAlign: 'middle', borderRadius: '4px', border: '1px solid color-mix(in srgb, currentColor 15%, transparent)' },
   '.cm-vis-img': { display: 'inline-block', padding: '2px 0' },
   '.cm-vis-label': { opacity: '0.6', fontSize: '0.78em', background: 'color-mix(in srgb, currentColor 7%, transparent)' },
@@ -371,15 +456,17 @@ const theme = EditorView.baseTheme({
   '.cm-vis-footnote': { fontSize: '0.85em', opacity: '0.8', verticalAlign: '0.15em' },
   '.cm-vis-tablebtn': { marginLeft: '10px', font: '12px var(--font-ui, system-ui, sans-serif)', padding: '1px 8px', borderRadius: '10px', cursor: 'pointer',
     border: '1px solid color-mix(in srgb, var(--accent, #3b82f6) 45%, transparent)', background: 'color-mix(in srgb, var(--accent, #3b82f6) 12%, transparent)', color: 'inherit', opacity: '1' },
+  '.cm-vis-hl': { background: 'color-mix(in srgb, #facc15 45%, transparent)', borderRadius: '2px' },
+  '.cm-vis-box': { borderRadius: '2px', padding: '0 2px' },
   '.cm-vis-url': { color: 'var(--accent, #3b82f6)', textDecoration: 'underline' },
   '&.cm-visual .cm-content': { fontFamily: 'var(--font-ui, system-ui, -apple-system, "Segoe UI", sans-serif)' },
 });
 
-export function visualMode(opts: { fileUrl: (path: string) => string | null; onEditTable?: (pos: number) => void }): Extension {
+export function visualMode(opts: VisualOpts): Extension {
   loadKatex();
   const field = StateField.define<DecorationSet>({
-    create: (s) => build(s, opts.fileUrl, opts.onEditTable),
-    update: (deco, tr) => (tr.docChanged || tr.selection || tr.effects.length ? build(tr.state, opts.fileUrl, opts.onEditTable) : deco),
+    create: (s) => build(s, opts),
+    update: (deco, tr) => (tr.docChanged || tr.selection || tr.effects.length ? build(tr.state, opts) : deco),
     provide: (f) => EditorView.decorations.from(f),
   });
   return [field, theme, EditorView.editorAttributes.of({ class: 'cm-visual' })];

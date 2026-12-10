@@ -27,6 +27,8 @@ import type { Diagnostic } from './compiler';
 import { COMMANDS, ENVIRONMENTS, PACKAGES } from './latex-data';
 import { trackField, trackConfig, trackExtension, setChanges, untracked, trackAs, acceptChanges, rejectChanges, validChanges, minimalChanges, type Change } from './track';
 import { visualMode } from './visual';
+import { refHover, citeLabel, refLabel } from './refcards';
+import type { BibEntry, LabelInfo } from './texttools';
 import * as RE from './richedit';
 import { keyLabel } from './platform';
 import { autoFormat, mathPreview, typstMathPreview, selectionBubble, slashSource, type BubbleAct } from './assist';
@@ -148,6 +150,10 @@ export interface CompletionSources {
   labels(): string[];
   citeKeys(): { key: string; info?: string }[];
   files(): string[];
+  /** For hover cards and visual-mode chips. */
+  bib(): Map<string, BibEntry>;
+  labelMap(): Map<string, LabelInfo>;
+  go(file: string, at: number, key?: string): void;
 }
 
 function latexCompletions(src: CompletionSources) {
@@ -327,6 +333,15 @@ export class Editor {
       : autocompletion({ override: [...slash, latexCompletions(this.sources)], activateOnTyping: true });
   }
 
+  private visualOpts() {
+    const on = () => settings.get().refCards;
+    return {
+      fileUrl: (p: string) => this.fileUrl(p), onEditTable: (pos: number) => this.onEditTable?.(pos),
+      cite: (cmd: string, keys: string[]) => (on() ? citeLabel(cmd, keys, this.sources.bib()) : null),
+      ref: (keys: string[]) => (on() ? refLabel(keys, this.sources.labelMap()) : null),
+    };
+  }
+
   /** Writing aids for .tex/.typ files: auto-format, the selection bubble and the maths preview. */
   private assistFor(s: Settings, path = this.path): Extension {
     const tex = !!path && /\.(tex|ltx)$/.test(path), typ = !!path?.endsWith('.typ');
@@ -335,6 +350,7 @@ export class Editor {
       s.autoFormat && tex ? autoFormat(() => this.lang) : [],
       s.selectionBar ? selectionBubble({ lang: () => this.lang, act: (a) => this.onBubble?.(a) }) : [],
       s.mathPreview ? (tex ? mathPreview() : typstMathPreview()) : [],
+      s.refCards ? refHover({ lang: () => this.lang, bib: () => this.sources.bib(), labels: () => this.sources.labelMap(), go: (f, at, key) => this.sources.go(f, at, key) }) : [],
     ];
   }
 
@@ -389,7 +405,7 @@ export class Editor {
     if (changed.includes('fontSize') || changed.includes('fontFamily')) effects.push(this.comp.font.reconfigure(fontTheme(s)));
     if (changed.includes('spellcheck')) effects.push(this.comp.spell.reconfigure(EditorView.contentAttributes.of({ spellcheck: String(s.spellcheck) })));
     if (changed.includes('autocomplete') || changed.includes('autoFormat')) effects.push(this.comp.ac.reconfigure(this.acFor(s)));
-    if (changed.some((k) => k === 'autoFormat' || k === 'selectionBar' || k === 'mathPreview')) effects.push(this.comp.assist.reconfigure(this.assistFor(s)));
+    if (changed.some((k) => k === 'autoFormat' || k === 'selectionBar' || k === 'mathPreview' || k === 'refCards')) effects.push(this.comp.assist.reconfigure(this.assistFor(s)));
     if (changed.includes('closeBrackets')) effects.push(this.comp.brackets.reconfigure(s.closeBrackets ? closeBrackets() : []));
     if (changed.includes('lineNumbers')) effects.push(this.comp.numbers.reconfigure(s.lineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : []));
     if (effects.length) this.view.dispatch({ effects });
@@ -416,7 +432,7 @@ export class Editor {
       this.comp.ac.reconfigure(this.acFor(s, typ)),
       this.comp.track.reconfigure(trackConfig.of(this.trackCfg)),
       this.comp.assist.reconfigure(this.assistFor(s, path)),
-      this.comp.visual.reconfigure(this.visualOn && /\.(tex|ltx)$/.test(path) ? visualMode({ fileUrl: (p) => this.fileUrl(p), onEditTable: (pos) => this.onEditTable?.(pos) }) : []),
+      this.comp.visual.reconfigure(this.visualOn && /\.(tex|ltx)$/.test(path) ? visualMode(this.visualOpts()) : []),
     ] });
     this.path = path;
   }
@@ -470,7 +486,7 @@ export class Editor {
   // ---------- visual mode ----------
   setVisual(on: boolean) {
     this.visualOn = on;
-    this.view.dispatch({ effects: this.comp.visual.reconfigure(on && this.path && /\.(tex|ltx)$/.test(this.path) ? visualMode({ fileUrl: (p) => this.fileUrl(p), onEditTable: (pos) => this.onEditTable?.(pos) }) : []) });
+    this.view.dispatch({ effects: this.comp.visual.reconfigure(on && this.path && /\.(tex|ltx)$/.test(this.path) ? visualMode(this.visualOpts()) : []) });
   }
   get visual() { return this.visualOn; }
 
@@ -497,6 +513,8 @@ export class Editor {
 
   private fmt(v: EditorView, kind: RE.InlineKind) { if (!this.lang) return false; return RE.toggleInline(v, this.lang, kind); }
   toggleFormat(kind: RE.InlineKind) { this.fmt(this.view, kind); this.view.focus(); }
+  textColor(color: string | null) { if (!this.lang) return; RE.setTextColor(this.view, this.lang, color); this.view.focus(); }
+  toggleHighlight() { if (!this.lang) return; RE.toggleHighlight(this.view, this.lang); this.view.focus(); }
   setStyle(style: RE.BlockStyle) { if (!this.lang) return false; RE.setBlockStyle(this.view, this.lang, style); this.view.focus(); return true; }
   list(kind: 'itemize' | 'enumerate') { if (!this.lang) return false; RE.toggleList(this.view, this.lang, kind); this.view.focus(); return true; }
   /** What the toolbar should show as active at the cursor. */
@@ -506,6 +524,7 @@ export class Editor {
     return {
       bold: RE.inlineActive(st, L, 'bold'), italic: RE.inlineActive(st, L, 'italic'), underline: RE.inlineActive(st, L, 'underline'), mono: RE.inlineActive(st, L, 'mono'),
       style: RE.blockStyleAt(st, L), list: RE.listKindAt(st, L),
+      color: RE.colorActive(st, L), hl: RE.highlightActive(st, L),
     };
   }
   linkAt() { return this.lang ? RE.linkAt(this.view.state, this.lang) : null; }
@@ -514,6 +533,12 @@ export class Editor {
     this.view.focus();
   }
   get doc() { return this.view.state.doc.toString(); }
+  /** Move the text [from, to) so it starts at `at` (one undo step); the cursor goes to its new start. */
+  moveBlock(from: number, to: number, at: number, text = this.view.state.sliceDoc(from, to)) {
+    const start = at <= from ? at : at - (to - from);
+    this.view.dispatch({ changes: [{ from: at, insert: text }, { from, to }], selection: { anchor: start }, scrollIntoView: true, userEvent: 'move.section' });
+    this.view.focus();
+  }
   /** Insert without moving the cursor (e.g. a \usepackage line in the preamble). */
   insertAt(pos: number, text: string) {
     // Not an undo step of its own: undoing what needed the package (a pasted link, a figure) must not just remove the package.

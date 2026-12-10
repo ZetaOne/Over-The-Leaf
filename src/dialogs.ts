@@ -327,6 +327,7 @@ export function settingsDialog(app: App | null) {
         check('selectionBar', 'Formatting bubble over selected text'),
         check('mathPreview', 'Show the rendered maths next to the formula you are editing (LaTeX and Typst)'),
         check('richPaste', 'Keep formatting when pasting from Word, Docs or web pages'),
+        check('refCards', 'Show what a citation or reference points to on hover, and citations as (Author, year) in visual mode'),
         field('Your display name (comments, collaboration)', bind('displayName', h('input', { class: 'input' })))),
       Compiler: () => h('div', null,
         check('autoCompile', 'Auto-compile while typing'),

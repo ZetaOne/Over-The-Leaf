@@ -61,7 +61,8 @@ export type AppAction =
   | 'compile' | 'syncToPdf' | 'comments' | 'history' | 'visual' | 'track' | 'link' | 'figure' | 'table' | 'cite' | 'ref'
   | 'symbols' | 'inlineMath' | 'displayMath' | 'lineComment' | 'logs' | 'downloadPdf' | 'zoomIn' | 'zoomOut' | 'wordCount'
   | 'newFile' | 'upload' | 'settings' | 'formatTypst' | 'bold' | 'italic' | 'underline' | 'mono' | 'bullets' | 'numbers'
-  | 'style:p' | 'style:section' | 'style:subsection' | 'style:subsubsection' | 'style:paragraph' | 'toggleComment' | 'slash';
+  | 'style:p' | 'style:section' | 'style:subsection' | 'style:subsubsection' | 'style:paragraph' | 'toggleComment' | 'slash'
+  | 'color' | 'highlight';
 
 export interface Host { view: EditorView | null; act(a: AppAction): void }
 
@@ -104,6 +105,10 @@ export const SHORTCUTS: Shortcut[] = [
     when: (c) => Math.max(clicked(c, 'mono'), c.words ? 0.35 : 0), run: (h) => h.act('mono') },
   { id: 'link', title: 'Insert or edit a link', group: 'Formatting', keys: ['Mod-k'], desc: 'Turn the selection into a web link. Pasting a web address over selected text does it too.', words: 'url href hyperlink web', langs: ['tex', 'typ'],
     when: (c) => Math.max(clicked(c, 'link'), c.words ? 0.55 : 0, /https?:\/\/\S*$/.test(c.before) ? 0.8 : 0), run: (h) => h.act('link') },
+  { id: 'color', title: 'Text colour', group: 'Formatting', gesture: 'A in the bar', desc: 'Colour the selected text (\\textcolor, or #text(fill:) in Typst); “Automatic” removes it.', words: 'colour color red blue font textcolor xcolor', langs: ['tex', 'typ'],
+    when: (c) => Math.max(clicked(c, 'color'), c.words ? 0.25 : 0), run: (h) => h.act('color') },
+  { id: 'highlight', title: 'Highlight', group: 'Formatting', gesture: '🖍 in the bar', desc: 'Mark the selected text with a highlighter (\\hl, or #highlight in Typst); again to remove it.', words: 'highlighter marker yellow hl soul mark', langs: ['tex', 'typ'],
+    when: (c) => Math.max(clicked(c, 'highlight'), c.words ? 0.3 : 0), run: (h) => h.act('highlight') },
   { id: 'toggleComment', title: 'Comment out lines', group: 'Formatting', keys: ['Mod-/'], desc: 'Hide the selected lines from the PDF with %, or bring them back.', words: 'percent disable hide uncomment', langs: ['tex', 'typ', 'bib'],
     when: (c) => (c.sel > 40 ? 0.45 : /^\s*%/.test(c.before) ? 0.5 : 0), run: (h) => h.act('toggleComment') },
 
