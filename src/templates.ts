@@ -177,8 +177,6 @@ Closing words.
     files: {
       'main.tex': r`\documentclass{article}
 \usepackage{fontspec}
-% Latin Modern has no Greek or Cyrillic; Computer Modern Unicode does.
-\setmainfont{cmunrm.otf}[BoldFont=cmunbx.otf, ItalicFont=cmunti.otf, BoldItalicFont=cmunbi.otf]
 \begin{document}
 \section*{Unicode}
 Unicode text works directly: café, naïve, Ελληνικά, Русский, Ångström.

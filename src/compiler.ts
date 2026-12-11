@@ -46,9 +46,14 @@ function packageConfig() {
   // auto: start with the small bundle; escalate when a compile reports missing files.
   return { preload: [PKG(autoLevel())], catalog: LEVELS.map(PKG) };
 }
+/** The biggest bundle the automatic mode preloads. With the 340 MB "extra" bundle preloaded, busytex can no longer
+ *  find the packages in it (pgfplots, siunitx, moderncv… all "not found"), while loaded on demand from the catalog they
+ *  work, so automatic upgrades stop at "recommended". A browser already moved to "extra" is moved back. */
+const MAX_AUTO: Level = 'recommended';
 function autoLevel(): Level {
   const l = localStorage.getItem(LEVEL_KEY) as Level | null;
-  return l && LEVELS.includes(l) ? l : 'basic';
+  if (!l || !LEVELS.includes(l)) return 'basic';
+  return LEVELS.indexOf(l) > LEVELS.indexOf(MAX_AUTO) ? MAX_AUTO : l;
 }
 
 /** Log patterns that mean "a file/font is missing from this TeX Live bundle". */
@@ -251,7 +256,7 @@ async function doCompile(req: CompileRequest, onStatus: Status): Promise<Compile
     let level: Level = auto ? autoLevel() : (settings.get().texPackages as Level);
     let r = await go(auto ? level : null);
     // Without --halt-on-error a missing font still yields a PDF (with blank text), so look at the log, not just the PDF.
-    while (auto && (r.pdf?.byteLength ? FONT_MISSING_RE.test(texLog(r)) : wantsBiggerBundle(texLog(r))) && level !== 'extra') {
+    while (auto && (r.pdf?.byteLength ? FONT_MISSING_RE.test(texLog(r)) : wantsBiggerBundle(texLog(r))) && level !== MAX_AUTO) {
       level = LEVELS[LEVELS.indexOf(level) + 1];
       localStorage.setItem(LEVEL_KEY, level);
       onStatus(`Document needs more of TeX Live — fetching the “${level}” bundle (one-time download)…`);
